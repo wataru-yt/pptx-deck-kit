@@ -81,7 +81,7 @@ Claude Code は、論旨を1文で決め、ページごとに「問い・伝え�
 
 **2. 保存の前に、見本を見て決める。** Claude は設定を保存する前に、表紙・章扉・グラフ・流れ図の4ページを作って見せる。「この見た目でよいか」に答えると保存する。直したい所があれば、そのまま言えばよい。
 
-![保存の前に見せる見本の3ページ](docs/images/theme-preview.png)
+![保存の前に見せる見本の4ページ](docs/images/theme-preview.png)
 
 **3. 保存される。** プロジェクトの `.claude/pptx-deck/` に、次の設定とロゴの画像が置かれる（この例の一式は [`docs/example-theme/`](docs/example-theme) にある）。
 
