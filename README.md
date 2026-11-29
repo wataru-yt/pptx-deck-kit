@@ -1,5 +1,7 @@
 # pptx-deck-kit
 
+日本語 | [English](README.en.md)
+
 Claude Code で、PowerPoint の資料（.pptx）を作るためのプラグイン。資料は `build.js`（[pptxgenjs](https://gitbrent.github.io/PptxGenJS/)）で組み立てるので、作り直しても同じものが出て、差分も追える。
 
 ![このプラグインで作ったスライドの例（KPIツリー・市場の成長・役割の分担・ファネル・構成図・段階の道）](docs/images/showcase.png)
