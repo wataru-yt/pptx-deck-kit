@@ -9,7 +9,7 @@ const [themeArg, outArg] = process.argv.slice(2);
 if (!themeArg || !outArg) { console.error("使い方: node theme_preview.js <theme.json | 名前 | auto> <出力.pptx>"); process.exit(1); }
 const theme = themeArg === "auto" ? "blue" : (/\.json$/i.test(themeArg) ? path.resolve(themeArg) : themeArg);
 const pres = new pptxgen();
-const d = createDeck(pres, { theme, themeFiles: false, audience: "insider", footerText: "見た目の確認", nav: [{ name: "売上の推移", ch: 1 }, { name: "業務の流れ", ch: 2 }, { name: "今後の計画", ch: 3 }] }); // 章ナビは、テーマに nav があるときだけ出る
+const d = createDeck(pres, { theme, themeFiles: false, soWhat: false, audience: "insider", footerText: "見た目の確認", nav: [{ name: "売上の推移", ch: 1 }, { name: "業務の流れ", ch: 2 }, { name: "今後の計画", ch: 3 }] }); // 章ナビは、テーマに nav があるときだけ出る
 d.cover({ title: "見た目の確認", sub: "表紙の副題の例", date: "2026年11月" });
 d.chapter("01", "売上の推移");
 {

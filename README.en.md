@@ -69,6 +69,9 @@ Claude Code first states the argument in one sentence, decides each page's quest
 | `sample-map.js` | 2×2 positioning, funnels, icon-based architecture |
 | `sample-diagrams.js` | Milestones, status maps, decision pages |
 | `sample-showcase.js` | Dense examples (KPI tree, cause breakdown, evaluation, plan, Gantt) |
+| `sample-proposal.js` | A whole proposal (a café's new breakfast menu: summary → visitors → reasons → new menu → profit → trial and approval) |
+| `sample-training.js` | A whole introductory session (your first app: one idea → how apps work → order of work → each step → pitfalls → exercise) |
+| `sample-analysis.js` | A whole management report (summary → trend → breakdown → causes → measures → plan and decision) |
 
 ## Use your company's look
 

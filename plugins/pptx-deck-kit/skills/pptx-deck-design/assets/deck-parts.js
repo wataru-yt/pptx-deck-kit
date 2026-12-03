@@ -10,7 +10,7 @@
 //   const d = createDeck(pres, { nav: [{ name: "概要", ch: 1 }, { name: "反省", ch: 2 }] });
 //   d.cover({ title: "資料名", date: "2026年11月" });
 //   d.chapter("1.", "章題");
-//   const s = d.base("テーマ", "このページの結論を言い切る。", { focus: "見る所", ask: "聴講者の疑問 → 答えの場所" });
+//   const s = d.base("テーマ", "事実の1文。だから何の判断。", { so: { 結論: "だから何の判断" }, focus: "見る所", ask: "聴講者の疑問 → 答えの場所" });
 //   d.compareTable(s, { cols: [...], rows: [...] });
 //   d.finalize("out.pptx");
 //
@@ -369,6 +369,7 @@ const fitBox = (p, maxW, maxH) => { const sz = imageSize(p); if (!sz || !sz.w ||
 //   opts.theme    色の組。色のトークンを差し替える { ink（文字）, emph（強調の枠・線・データの印）, dark（区切りページの地）, soft, gray, pale, line, faint, tint, strong, accent（問題の赤）, bar }。'#' なしの6桁
 //   opts.title    pptx の文書名
 //   opts.titleStyle "action" で、題に結論の1文を書く形にする（リードは置かない。20pt・2行まで）。既定は項目名の題＋リード
+//   opts.soWhat   false で、リードの「だから何」（base の o.so と o.answer。o.so は { 種類: "リードの中の言葉" }）の点検を外す。結論の無い見本集（部品の一覧）だけ。ふつうの資料では渡さない
 //   opts.wordy    リードの点検に足す言い回し [[正規表現, 直し方], ...]。false で言い回しの点検をしない
 //   opts.footerText フッターの左に出す文字（資料名など。footer が "page" のとき。細い線の下に置く）
 //   opts.miniNav  true で、右上にミニ目次（現在地）を出す。既定は出さない
@@ -900,6 +901,10 @@ function createDeck(pres, opts = {}) {
     wrap("addChart", a => (Array.isArray(a[0]) ? a[1] : a[2]));
     wrap("addTable", a => { const o = a[1] || {}, rows = a[0] || []; return { x: o.x, y: o.y, w: o.w ?? [].concat(o.colW || []).reduce((p, q) => p + q, 0), h: o.h ?? ([].concat(o.rowH || 0.4).length > 1 ? [].concat(o.rowH).reduce((p, q) => p + q, 0) : rows.length * [].concat(o.rowH || 0.4)[0]) }; });
   };
+  // 「だから何」の種類（決まり11）。so は { 種類: "リードの中の言葉" }（1つか2つ）
+  const SO_TYPES = ["結論", "示唆", "次の行動", "論点", "目標との差", "条件", "リスク"];
+  const soList = so => (!so ? [] : typeof so === "string" ? [{ type: "", text: so }] : Object.keys(so).map(type => ({ type, text: so[type] })))
+    .map(x => ({ type: x.type, text: String(x.text || "").replace(/\n/g, "").trim().replace(/。$/, "") })).filter(x => x.text);
   const LEADS = []; // { page, title, lead, ask, fig, big, own（箱を除いた図の文字） }。一覧（.leads.md）と、数字の照合に使う
   // 図の中の文・メッセージボックス・表の文：リードと同じ一覧で、縮められる言い回しを知らせる（同じ文は1回だけ。題とリードは checkLead が見る）
   const HEAD_TEXT = new Set(), WORD_SEEN = new Set();
@@ -961,7 +966,7 @@ function createDeck(pres, opts = {}) {
     track(s, o);
     FOCUS.push({ page, title, focus: o.focus });
     const fig = [], big = [], own = [];
-    const entry = { page, title, lead: lead ? String(lead) : "", ask: [].concat(o.ask || []).join(" ／ "), fig, big, own, heads: [], cards: [] };
+    const entry = { page, title, lead: lead ? String(lead) : "", so: o.so || null, answer: o.answer ? String(o.answer) : "", claim: o.focus !== false, ask: [].concat(o.ask || []).join(" ／ "), fig, big, own, heads: [], cards: [] };
     LEADS.push(entry);
     s._lead = entry;
     trackFig(s, page);
@@ -1675,7 +1680,7 @@ function createDeck(pres, opts = {}) {
   const series = (drawFig, so = {}) => {
     let n = 0, head = null;
     const one = p => {
-      const s = base(p.title, p.lead, { key: p.key, section: p.section, focus: p.focus, ask: p.ask });
+      const s = base(p.title, p.lead, { key: p.key, section: p.section, focus: p.focus, ask: p.ask, so: p.so, answer: p.answer });
       // 同じ図の同じ話題を続けるページ（札を重ねず、題も同じ）は、題を1枚目のリードとも照らす
       if (!head) head = s._lead;
       else if (!p.overlay && s._lead.title === head.title) s._lead.base = head.lead;
@@ -4872,6 +4877,31 @@ function createDeck(pres, opts = {}) {
       const missing = [...new Set(boxNums(b.text))].filter(v => !drawn.has(v));
       if (missing.length) deckWarn(`[deck-parts] P.${b.page} 図の外の箱（「${b.head.replace(/\n/g, "").slice(0, 18)}」）に、図に無い数値（${missing.join("、")}）がある。1ページの情報は1つの図にまとめる：1つのグラフで両方を表すか、ページを分ける（同じ図を敷いた続きの series か、別の図）。補足の箱で足さない`);
     });
+    // 「だから何」：リードは、事実の報告で終わらせない（決まり11）。事実に足すのは何かを、base の o.so に「種類: リードの中の言葉」で宣言する（1つか2つ）。
+    //   論点を出したら、答える場所（o.answer）を持つ。主張を言わないページ（focus: false、付録）と、結論の無い見本集（createDeck の soWhat: false）は見ない。
+    //   中身が言い直しでないかは機械で分からないので、.leads.md の列を読む
+    if (opts.soWhat !== false) {
+      const flat = t => String(t).replace(/\n/g, "").trim();
+      const claims = LEADS.filter(l => l.lead && l.claim && !/付録|参考/.test(String(l.title || "")));
+      const noSo = claims.filter(l => !soList(l.so).length).map(l => l.page);
+      if (noSo.length) deckWarn(`[deck-parts] リードの「だから何」（base の o.so）が空のページ：${noSo.map(p => `P.${p}`).join("、")}。リードは事実の報告で終わらせない。事実に${SO_TYPES.join("・")}のどれかを足し、so: { 種類: "リードの中の言葉" } で宣言する（根拠は同じページに置く）`);
+      claims.forEach(l => {
+        const list = soList(l.so);
+        if (!list.length) return;
+        const lead = flat(l.lead), sentences = lead.split("。").filter(Boolean);
+        if (typeof l.so === "string") deckWarn(`[deck-parts] P.${l.page} 「だから何」（so）に種類が無い。so: { 種類: "リードの中の言葉" } で書く。種類は ${SO_TYPES.join("・")}`);
+        const unknown = list.filter(x => x.type && !SO_TYPES.includes(x.type)).map(x => x.type);
+        if (unknown.length) deckWarn(`[deck-parts] P.${l.page} 「だから何」の種類（${unknown.join("、")}）が一覧に無い。種類は ${SO_TYPES.join("・")}`);
+        if (list.length > 2) deckWarn(`[deck-parts] P.${l.page} 「だから何」が ${list.length} 種類ある。1ページのリードは、事実に1つか2つまで。ほかはページを分ける`);
+        list.filter(x => !lead.includes(x.text)).forEach(x => deckWarn(`[deck-parts] P.${l.page} 「だから何」（${x.type || "so"}：「${x.text}」）が、リードに無い。so には、リードの中の言葉をそのまま写す`));
+        if (sentences.length === 2 && list.every(x => lead.includes(x.text)) && !list.some(x => sentences[1].includes(x.text))) deckWarn(`[deck-parts] P.${l.page} 2文目があるのに、「だから何」がどれも1文目を指している。2文目は、判断・行動・論点などを足すときだけ書く。事実の言い足しなら消し、そうでなければ so を2文目にする`);
+        if (!list.some(x => x.type === "論点")) return;
+        const later = LEADS.filter(m => m.page > l.page);
+        if (!l.answer) deckWarn(`[deck-parts] P.${l.page} 論点を出しているのに、答える場所（base の o.answer）が無い。後で答えるページのタイトルか、「決裁：決めてもらうこと」を書く。答えの無い論点は、聴講者が疑問を持ったまま終わる`);
+        else if (/^決裁/.test(l.answer)) { if (!later.some(m => /決裁|承認/.test(String(m.title || "") + m.lead))) deckWarn(`[deck-parts] P.${l.page} 論点の答えが決裁なのに、後ろに決裁（承認）を頼むページが無い`); }
+        else if (!later.some(m => String(m.title || "") === l.answer)) deckWarn(`[deck-parts] P.${l.page} 論点の答え（answer:「${l.answer}」）の題のページが、このページより後に無い。答えるページのタイトルをそのまま書くか、答えのページを足す`);
+      });
+    }
     // 聴講者が持ちうる疑問：リードのある全ページで、問いと答えの場所を書いてから点検する（画面には出さない）
     const noAsk = LEADS.filter(l => l.lead && !l.ask).map(l => l.page);
     if (noAsk.length) deckWarn(`[deck-parts] 聴講者が持ちうる疑問（base の o.ask）が空のページ：${noAsk.map(p => `P.${p}`).join("、")}。聴講者として「何を？どれ？どうする？どれくらい？」と問い、答えがリードか同じページの図にあるかを書く（無ければリードを直す）`);
@@ -4883,7 +4913,7 @@ function createDeck(pres, opts = {}) {
     // 見る所の一覧：点検で、画像を見て最初に目が行った所と引き比べる（review-checklist）
     if (opts.focusList !== false) fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".focus.md", "# 見る所の一覧\n\n画像だけを見て「最初に目が行く所」を答え、下の宣言と合うかを確かめる。合わないページは、強調を直す。\n\n| ページ | タイトル | 見る所（宣言） |\n|---|---|---|\n" + FOCUS.filter(f => f.title).map(f => `| ${f.page} | ${f.title} | ${f.focus === false ? "（列挙。見る所なし）" : f.focus ?? "（宣言なし）"} |`).join("\n") + "\n");
     // 題とリードの一覧：題の言葉と、リードだけを通して読んだ話の通りを確かめる（review-checklist）
-    if (opts.leadList !== false) { const cell = v => String(v || "—").replace(/\n/g, "").replace(/\|/g, "｜"); fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".leads.md", "# 題とリードの一覧\n\nページごとに、題・図の見出し（前面の札の見出し）・リードを横に比べる。題は、そのページの図とリードが扱う中身の名前か（「何の？」の答えが、図の見出しかリードにあるか）。結論がまだ出ていないページに、結論を先取りする題が付いていないか。\n\nアジェンダの項目名と題は、日本の会議で普通に言う言葉か、読んで何のことか分かるか（何の？どれ？）を確かめる。\n\n" + (NAV ? `アジェンダの項目名：${NAV.map(n => cell(n.name)).join("／")}\n\n` : "") + "リードだけを上から順に読み、話が通るかを確かめる。2文目があるページは、足したのが判断か次の行動の1つだけで、蛇足でないかを確かめる。疑問の欄は、聴講者として「何を？どれ？どうする？どれくらい？」と問い、答えがリードか同じページの図にあるかを確かめる。無ければリードを直す。\n\n| ページ | タイトル | 図の見出し／札の見出し | リード | 聴講者が持ちうる疑問 |\n|---|---|---|---|---|\n" + LEADS.filter(l => l.title || l.lead).map(l => `| ${l.page} | ${cell(l.title)} | ${cell([...new Set(l.heads), ...l.cards.map(c => `札：${c}`)].join(" ／ "))} | ${cell(l.lead)} | ${l.lead ? l.ask ? cell(l.ask) : "（未記入）" : "—"} |`).join("\n") + "\n"); }
+    if (opts.leadList !== false) { const cell = v => String(v || "—").replace(/\n/g, "").replace(/\|/g, "｜"); fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".leads.md", "# 題とリードの一覧\n\nページごとに、題・図の見出し（前面の札の見出し）・リードを横に比べる。題は、そのページの図とリードが扱う中身の名前か（「何の？」の答えが、図の見出しかリードにあるか）。結論がまだ出ていないページに、結論を先取りする題が付いていないか。\n\nアジェンダの項目名と題は、日本の会議で普通に言う言葉か、読んで何のことか分かるか（何の？どれ？）を確かめる。\n\n" + (NAV ? `アジェンダの項目名：${NAV.map(n => cell(n.name)).join("／")}\n\n` : "") + "「だから何」の列だけを上から順に読み、種類どおりの中身か（事実の言い直しでないか）、根拠が同じページにあるかを確かめる。論点は、「論点の答え」の場所で本当に答えているかを開いて確かめる。\n\n資料全体を通して3つを問う。①提案は、最初に示した目標との差を埋めるか（埋めないなら、いくら足りないかを言ったか）。②判断の基準に届かない時、どうするかを言ったか。③承認を頼む費用は、基準ぎりぎりの結果でも見合うか（数字を突き合わせる）。\n\nリードだけを上から順に読み、話が通るかを確かめる。2文目があるページは、足したのが判断か次の行動の1つだけで、蛇足でないかを確かめる。疑問の欄は、聴講者として「何を？どれ？どうする？どれくらい？」と問い、答えがリードか同じページの図にあるかを確かめる。無ければリードを直す。\n\n| ページ | タイトル | 図の見出し／札の見出し | リード | だから何 | 論点の答え | 聴講者が持ちうる疑問 |\n|---|---|---|---|---|---|---|\n" + LEADS.filter(l => l.title || l.lead).map(l => `| ${l.page} | ${cell(l.title)} | ${cell([...new Set(l.heads), ...l.cards.map(c => `札：${c}`)].join(" ／ "))} | ${cell(l.lead)} | ${l.lead ? (soList(l.so).length ? cell(soList(l.so).map(x => x.type ? `${x.type}：${x.text}` : x.text).join(" ／ ")) : l.claim ? "（未記入）" : "—") : "—"} | ${cell(l.answer)} | ${l.lead ? l.ask ? cell(l.ask) : "（未記入）" : "—"} |`).join("\n") + "\n"); }
     // ナビゲーションは、テーマの nav か opts.miniNav: true のときだけ描く（章立て nav は、アジェンダとタイトルに使う。現在地はタイトルで分かる）
     if (NAV && opts.miniNav !== false) {
       const baseT = TH.nav || {}, baseStyle = NAV_STYLE, layouts = {};

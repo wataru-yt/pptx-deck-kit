@@ -27,6 +27,7 @@ const { createDeck } = require("./deck-parts");
 const OUT = path.resolve(process.argv[2] || path.join(__dirname, "sample-charts.pptx"));
 const pres = new pptxgen();
 const d = createDeck(pres, {
+  soWhat: false, // グラフの部品の見本で、結論の無い資料。リードの「だから何」（base の so）を見ない。ふつうの資料では外さない
   audience: "insider", // 聞き手の前提（決まり24）。見本は部品の使い方を見せるので、前提を共有済みとして描く
   title: "王道のグラフの見本",
   theme: "blue",

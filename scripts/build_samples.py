@@ -36,7 +36,7 @@ BUILD = REPO / "build"
 EXAMPLE = REPO / "docs/example-theme/theme.json"
 DARK = REPO / "scripts/dark-theme.json"
 
-SAMPLES = ["showcase", "flow", "map", "diagrams", "charts"]
+SAMPLES = ["showcase", "flow", "map", "diagrams", "charts", "proposal", "training", "analysis"]
 # README の紹介画像。(見本, ページ)
 SHOWCASE = [("showcase", 3), ("charts", 33), ("flow", 9), ("map", 5), ("map", 7), ("diagrams", 6)]
 THEME_PAGES = [1, 5, 7]  # sample-showcase のページ
@@ -93,8 +93,10 @@ def models(path, current):
     for name in re.findall(r"(Claude [^<,\n]+?)\s*<", log):
         if name not in found:
             found.append(name)
-    if git("status", "--porcelain", "--", path).strip() and current and current not in found:
-        found.append(current)
+    if git("status", "--porcelain", "--", path).strip() and current:
+        for name in re.split(r"\s*[,、]\s*", current):  # 直しに2つのモデルを使ったときは「、」でつなぐ
+            if name and name not in found:
+                found.append(name)
     return found
 
 
@@ -236,7 +238,7 @@ def pick_cards(logs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model", help="未コミットの直しに使った AI のモデル（例 \"Claude Sonnet 5.5\"）")
+    parser.add_argument("--model", help="未コミットの直しに使った AI のモデル（例 \"Claude Sonnet 5.5\"。2つなら「、」でつなぐ）")
     args = parser.parse_args()
 
     dirty = git("status", "--porcelain", "--", "plugins/pptx-deck-kit", "scripts").strip()
