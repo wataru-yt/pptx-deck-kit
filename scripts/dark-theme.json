@@ -1,0 +1,2 @@
+{ "colors": { "ink": "F2F5F3", "emph": "4CC9A0", "dark": "04251B", "soft": "C7D3CE", "gray": "93A59E", "pale": "5E736B", "line": "33493F", "faint": "8FA39B", "tint": "17342A", "strong": "1F5443", "accent": "FF8F85", "link": "7DB7FF", "white": "0C2119", "grid": "1F3A30", "bar": "4A6359" },
+  "master": { "content": { "background": { "color": "0C2119" } }, "cover": { "background": { "color": "04251B" } }, "divider": { "background": { "color": "04251B" } } } }

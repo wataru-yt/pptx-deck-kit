@@ -111,7 +111,7 @@ d.setChapter(1);
   d.focusValue(s, "72%", { x: r.bx(0), y: (t + b) / 2 - 0.25, w: r.bw, align: "center" }, { onFill: true });
 }
 
-// 横の100%積み上げ：アンケートの回答。区分名は一番上の棒の上、右端に「満足＋やや満足」の割合
+// 横の100%積み上げ：アンケートの回答。区分名は一番上の棒の上。見る所は価格の「満足」だけで、合計の列は足さない
 {
   const s = d.base("項目別の満足度", "価格の「満足」は23%で、6項目の中で最低。", { ask: "ほかの項目は何%？ → 図の「満足」の列", focus: "価格の「満足」の区画と23%" });
   d.figHead(s, "項目別の満足度（2026年9月の利用者調査、回答 1,240人）");
@@ -126,8 +126,6 @@ d.setChapter(1);
   const r = d.hStackBars(s, {
     series: [{ name: "満足", color: G1, main: true }, { name: "やや満足", color: G2 }, { name: "どちらでもない", color: G3 }, { name: "不満", color: G4 }],
     rows, pctFmt: v => (Math.round(v * 100) === 23 ? "" : Math.round(v * 100) + "%"),
-    // 右端の見出しは「不満」の区分名（細い区画の上）と重ならない長さに
-    right: { head: "やや満足以上", value: row => (row.values[0] + row.values[1]) + "%" },
   });
   const i = rows.length - 1, y = r.rowY(i), w = rows[i].values[0] / 100 * (r.x1 - r.x0);
   focusSeg(s, r.x0, y, w, r.bh);

@@ -5,3 +5,5 @@ __pycache__/
 NEXT.md
 NOTES-internal.md
 trials/
+# 見本を作り直す途中のもの（scripts/build_samples.py）
+build/

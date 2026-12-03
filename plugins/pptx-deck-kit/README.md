@@ -2,9 +2,11 @@
 
 Claude Code で、PowerPoint の資料（.pptx）を作るためのプラグイン。資料は `build.js`（[pptxgenjs](https://gitbrent.github.io/PptxGenJS/)）で組み立てるので、作り直しても同じものが出て、差分も追える。
 
+**話して聞いてもらう資料（発表、提案、会議の説明）向け。** 送って読んでもらう資料の部品は、まだ無い。
+
 ![このプラグインで作ったスライドの例（KPIツリー・市場の成長・役割の分担・ファネル・構成図・段階の道）](https://raw.githubusercontent.com/wataru-yt/pptx-deck-kit/main/docs/images/showcase.png)
 
-上の6枚は、どれも同梱の見本（`sample-*.js`）から作ったもの。内容は架空。
+上の6枚は、どれも同梱の見本（`sample-*.js`）から作ったもの。内容は架空。見本は Claude Code で、Claude Opus 5.5 と Claude Sonnet 5.5 を使って作成・修正した（[ファイルごとの内訳と、画像のもとのページ](https://github.com/wataru-yt/pptx-deck-kit/blob/main/docs/images/SOURCES.md)）。
 
 中身は「資料づくりの型」。部品のライブラリ、各ページの見せ方の決まり、画像にして点検する手順を、Claude Code のスキル3つにまとめてある。
 

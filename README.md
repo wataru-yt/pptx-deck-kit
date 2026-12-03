@@ -4,9 +4,11 @@
 
 Claude Code で、PowerPoint の資料（.pptx）を作るためのプラグイン。資料は `build.js`（[pptxgenjs](https://gitbrent.github.io/PptxGenJS/)）で組み立てるので、作り直しても同じものが出て、差分も追える。
 
+**話して聞いてもらう資料（発表、提案、会議の説明）向け。** 送って読んでもらう資料の部品は、まだ無い。
+
 ![このプラグインで作ったスライドの例（KPIツリー・市場の成長・役割の分担・ファネル・構成図・段階の道）](docs/images/showcase.png)
 
-上の6枚は、どれも同梱の見本（`sample-*.js`）から作ったもの。内容は架空。
+上の6枚は、どれも同梱の見本（`sample-*.js`）から作ったもの。内容は架空。見本は Claude Code で、Claude Opus 5.5 と Claude Sonnet 5.5 を使って作成・修正した（[ファイルごとの内訳と、画像のもとのページ](docs/images/SOURCES.md)）。
 
 中身は「資料づくりの型」。部品のライブラリ、各ページの見せ方の決まり、画像にして点検する手順を、Claude Code のスキル3つにまとめてある。
 
@@ -38,6 +40,7 @@ Claude Code の中なら、次の1行。
 | 資料を作る | Node.js（pptxgenjs はプラグインと一緒に入る） |
 | 画像にして確かめる | PowerPoint（Mac）か LibreOffice。PDF を画像にするのに pdftoppm（poppler）か `pip install pymupdf pillow` |
 | アイコンを資料の色に塗り直す | `pip install pillow` |
+| 会社のテンプレートのレイアウトの上に作り直す | `pip install python-pptx` |
 
 LibreOffice で描くときは `RENDER_WITH=libreoffice` を付ける。
 
@@ -134,7 +137,9 @@ build.js に別の色が書いてあっても、会社の色が優先される�
 python3 <スキルの置き場所>/pptx-deck-design/scripts/theme_from_pptx.py 会社のテンプレート.potx ~/.claude/pptx-deck/theme.json
 ```
 
-テーマで文字を小さくできるのは下限まで（題 20pt・リード 18pt・本文や名前 14pt・主役の値 24pt。既定は題 26pt・リード 22pt・本文 19pt・主役の値 36pt）。スライドの大きさは 16:9 だけで、本文のページを濃い地にすることはできない（表紙・章扉は濃くてよい）。チームの書き方の決まりは、同じフォルダの `rules.md` に書けば、スキルが最初に読む（1ページ1メッセージなどの芯の決まりは外せない）。項目の一覧は `plugins/pptx-deck-kit/skills/pptx-deck-design/references/tokens.md` の「テーマの設定の項目」。
+theme.json は、型の見た目を画像と色にして写すもの。会社のテンプレートのレイアウトの上で作りたいときは、そう頼む。書き出した資料を `into_template.py` で型のレイアウトの上に作り直し、題・結論・ページ番号を型の入力欄に入れる。型のとおりにできなかった所（結論の欄が無い、型の絵に文字が重なる、など）は一覧で知らせる。16:9 でないテンプレートや、本文の地に図を置けないテンプレートには移さない。
+
+テーマで文字を小さくできるのは下限まで（題 20pt・リード 18pt・本文や名前 14pt・主役の値 24pt。既定は題 26pt・リード 22pt・本文 19pt・主役の値 36pt）。スライドの大きさは 16:9 だけ。本文のページの地は、無地の薄い色か、白い字がはっきり読める濃い色にする（中間の濃さや、絵・模様のある地には対応しない。表紙・章扉はこの限りでない）。チームの書き方の決まりは、同じフォルダの `rules.md` に書けば、スキルが最初に読む（1ページ1メッセージなどの芯の決まりは外せない）。項目の一覧は `plugins/pptx-deck-kit/skills/pptx-deck-design/references/tokens.md` の「テーマの設定の項目」。
 
 ## アイコンとロゴ
 
@@ -153,6 +158,12 @@ claude --plugin-dir plugins/pptx-deck-kit
 
 ```bash
 python3 scripts/check_output.py
+```
+
+公開する前には、見本と紹介画像も全部作り直す（版を上げ、直しを終えてから）。紹介画像（`docs/images/`）と、使った AI のモデルの記録（`docs/images/SOURCES.md`）が書き直され、全部の部品の一覧が `build/parts-light.pdf`・`build/parts-dark.pdf` にできる。作り直し忘れは、上の `check_output.py` が知らせる。LibreOffice と、python の PyMuPDF・Pillow が要る。
+
+```bash
+python3 scripts/build_samples.py --model "<直しに使った AI のモデル>"
 ```
 
 入れた人に更新を届けるには、`plugins/pptx-deck-kit/.claude-plugin/plugin.json` の `version` を上げる（`package.json`・`package-lock.json` も合わせる）。

@@ -4,9 +4,11 @@
 
 A Claude Code plugin for building PowerPoint decks (.pptx). Decks are assembled by a `build.js` script ([pptxgenjs](https://gitbrent.github.io/PptxGenJS/)), so rebuilding gives the same result and every change shows up as a diff.
 
+**Built for decks you present while you talk** (talks, proposals, meetings). Parts for decks meant to be read on their own are not included yet.
+
 ![Slides made with this plugin (KPI tree, market growth, roles, funnel, architecture, roadmap)](docs/images/showcase.png)
 
-All six slides above come from the bundled samples (`sample-*.js`). The content is fictional.
+All six slides above come from the bundled samples (`sample-*.js`). The content is fictional. The samples were written and revised in Claude Code with Claude Opus 5.5 and Claude Sonnet 5.5 ([per-file breakdown and source pages, in Japanese](docs/images/SOURCES.md)).
 
 What's inside is a way of making decks: a library of slide parts, rules for how each page should look, and a step that renders the deck to images and reviews it, packaged as three Claude Code skills.
 
@@ -40,6 +42,7 @@ You get three skills: `pptx-deck-kit:pptx-deck-design` (layout rules and parts),
 | Building decks | Node.js (pptxgenjs comes with the plugin) |
 | Rendering to images for review | PowerPoint (Mac) or LibreOffice, plus pdftoppm (poppler) or `pip install pymupdf pillow` |
 | Recoloring icons to match the deck | `pip install pillow` |
+| Rebuilding a deck on your company template's layouts | `pip install python-pptx` |
 
 To render with LibreOffice, set `RENDER_WITH=libreoffice`.
 
@@ -113,7 +116,11 @@ Built-in themes: `standard` (the default), `corporate` (navy footer band) and `p
 python3 <skills>/pptx-deck-design/scripts/theme_from_pptx.py template.potx ~/.claude/pptx-deck/theme.json
 ```
 
-Text can be made smaller only down to a floor (title 20pt, lead 18pt, body and labels 14pt, key value 24pt). Slides are 16:9 only. Team writing rules can go in `rules.md` in the same folder, and the skill reads it first (core rules such as one message per slide cannot be turned off). All theme settings are listed in `plugins/pptx-deck-kit/skills/pptx-deck-design/references/tokens.md`.
+Text can be made smaller only down to a floor (title 20pt, lead 18pt, body and labels 14pt, key value 24pt). Slides are 16:9 only. Body pages need a plain background, either light or dark enough for white text to read clearly (mid tones and pictured or patterned backgrounds are not supported; covers and section pages are not limited).
+
+A theme file copies the look of a template as images and colors. If you want the deck built on your company template's own layouts, ask for that: `into_template.py` rebuilds the finished deck on those layouts, putting titles, leads and page numbers into the template's placeholders, and lists whatever could not follow the template (no placeholder for the lead, text overlapping template artwork, and so on). Templates that are not 16:9, or whose body background cannot hold figures, are not converted.
+
+Team writing rules can go in `rules.md` in the same folder, and the skill reads it first (core rules such as one message per slide cannot be turned off). All theme settings are listed in `plugins/pptx-deck-kit/skills/pptx-deck-design/references/tokens.md`.
 
 ## Icons and logos
 
@@ -132,6 +139,12 @@ Before publishing, compare the decks built from the samples with the published v
 
 ```bash
 python3 scripts/check_output.py
+```
+
+Also regenerate every sample and README image before publishing (after the version bump and all edits). This rewrites `docs/images/` and `docs/images/SOURCES.md` (which records the AI models used) and produces a catalog of every part in `build/parts-light.pdf` and `build/parts-dark.pdf`. `check_output.py` reports a stale set. Requires LibreOffice and the Python packages PyMuPDF and Pillow.
+
+```bash
+python3 scripts/build_samples.py --model "<AI model used for the changes>"
 ```
 
 To ship an update, bump `version` in `plugins/pptx-deck-kit/.claude-plugin/plugin.json` (and in `package.json` / `package-lock.json`).

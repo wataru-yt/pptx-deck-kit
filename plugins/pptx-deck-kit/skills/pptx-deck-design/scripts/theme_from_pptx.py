@@ -230,7 +230,48 @@ def pick_font(f):
     return None
 
 
-OFFICE_DEFAULTS = {"4472C4", "4F81BD", "156082", "5B9BD5"}  # Office の既定の accent1（会社の色ではないことが多い）
+OFFICE_DEFAULTS = {"4472C4", "4F81BD", "156082", "5B9BD5", "18A303"}  # Office の既定の accent1（会社の色ではないことが多い）
+
+
+def mix(a, b, t):
+    return "".join("%02X" % round(int(a[i:i + 2], 16) * (1 - t) + int(b[i:i + 2], 16) * t) for i in (0, 2, 4))
+
+
+def contrast(a, b):
+    def lum(h):
+        v = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        v = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in v]
+        return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]
+    x, y = lum(a), lum(b)
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+
+
+def lift(color, bg, need):
+    """濃い地 bg の上で明暗比 need 以上になるまで、色を白に寄せる"""
+    for i in range(0, 21):
+        c = mix(color, "FFFFFF", i / 20)
+        if contrast(c, bg) >= need:
+            return c
+    return "FFFFFF"
+
+
+def dark_colors(bg, theme_colors):
+    """本文の地が濃いときの色の組。white は地の色、ink は明るい文字の色。灰と面は、地と文字の間から作る"""
+    ink = mix(bg, "FFFFFF", 0.95)
+    accents = [theme_colors[k] for k in ["accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "lt2"] if k in theme_colors]
+    plain = [c for c in accents if not is_reddish(c) and not is_grayish(c)]
+    # 地の上でそのまま読める強調の色を先に選ぶ。無ければ、最初の色を白に寄せる
+    emph = next((c for c in plain if contrast(c, bg) >= 4.5), None)
+    emph = emph or lift((plain or accents or ["4C9AFF"])[0], bg, 4.5)
+    red = next((c for c in accents if is_reddish(c)), None)
+    problem = lift(red, bg, 4.5) if red else "FF8F85"
+    t = 0.30
+    while t > 0.12 and contrast(ink, mix(bg, emph, t)) < 4.5:
+        t -= 0.03
+    return {"ink": ink, "emph": emph, "dark": mix(bg, "000000", 0.35), "soft": mix(bg, ink, 0.80), "gray": mix(bg, ink, 0.60),
+            "faint": mix(bg, ink, 0.58), "pale": mix(bg, ink, 0.36), "line": mix(bg, ink, 0.20), "grid": mix(bg, ink, 0.10),
+            "tint": mix(bg, ink, 0.08), "bar": mix(bg, ink, 0.28), "strong": mix(bg, emph, t), "accent": problem,
+            "link": lift(theme_colors.get("hlink", "4C9AFF"), bg, 4.5), "white": bg}
 
 
 def design(a, theme, got, miss, out_dir):
@@ -265,6 +306,7 @@ def design(a, theme, got, miss, out_dir):
         miss.append("背景と置き場所")
         return
     theme["master"] = master
+    dark_bg = extra.pop("darkContent", None)
     theme.update(extra)
     # 背景の画像にロゴ・著作権の表記が入るので、別に置かない
     ft = {k: v for k, v in theme.get("footer", {}).items() if k not in ("logo", "text", "copyright", "confidential", "style")}
@@ -296,6 +338,13 @@ def design(a, theme, got, miss, out_dir):
         got.append("強調の色（emph）= %s（背景でいちばん使っている色）" % dom)
     if colors.get("link", "").upper() in ("0563C1", "0000FF"):
         colors.pop("link")
+    if dark_bg:
+        with zipfile.ZipFile(a.src) as z:
+            _, theme_colors, _ = read_theme(z)
+        theme["colors"] = c = dark_colors(dark_bg, theme_colors or {})
+        got[:] = [g for g in got if not g.startswith(("文字の色", "強調の色", "問題の色"))]
+        got.append("濃い地の色の組（地 %s・文字 %s・強調 %s）" % (c["white"], c["ink"], c["emph"]))
+        print("本文の地が濃いので、線の絵は次の色で塗り直す: tint_icons.py icons --ink %s --emph %s --accent %s --white %s" % (c["ink"], c["emph"], c["accent"], c["white"]))
     got.append("背景の画像 %d 枚と、文字の置き場所" % len(bgs))
 
 

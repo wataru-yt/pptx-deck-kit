@@ -44,11 +44,10 @@ d.agendaPage();
 // 点の名前は社名だけ（区分の説明は象限の名前で言う）。読み取りは右の欄に置かず、続きのページの箱で言う
 d.setChapter(1);
 const MAP = {
-  y: 2.55,
   xAxis: { name: "導入の手軽さ", low: "設定に数か月", high: "その日に使える" },
   yAxis: { name: "業務への入り込み", low: "汎用の対話だけ", high: "業務の手順まで任せる" },
   quads: ["組み込みの基盤", "", "", "汎用の対話"],
-  size: { unit: "社", max: 2500 },
+  size: { label: "円の大きさ＝利用企業数", unit: "社", max: 2500 },
   points: [
     { name: "A社", x: 0.21, y: 0.75, size: 900 }, // 左上の象限の名前の下に置く
     { name: "B社", x: 0.8, y: 0.22, size: 2500 },
@@ -62,8 +61,8 @@ const MAP = {
   zone: { x: 0.83, y: 0.8, w: 0.27, h: 0.28, label: "空白地帯" },
   move: { from: 7 },
 };
-// 円の大きさの意味は、図の左上の見出しに書く（右に凡例の欄を作らない）
-const pos = d.series((s, x) => { d.figHead(s, "円の大きさ＝利用企業数"); return d.matrix2x2(s, { ...MAP, ...x }); }, { check: CHECK });
+// 地は本文の領域いっぱいに取る。円の大きさの意味は地の中の左下に書く（右に凡例の欄を作らない）
+const pos = d.series((s, x) => d.matrix2x2(s, { ...MAP, ...x }), { check: CHECK });
 {
   const { s, r } = pos.page({ title: "製品の位置づけ", lead: "当社（利用12社）の狙いは、他社がいない「業務を任せられて当日使える」製品。", ask: "本当に他社がいない？ → 図の右上の空白地帯", focus: "当社の点（12社）と右上への矢印" });
   const [px, py] = r.pt(7);

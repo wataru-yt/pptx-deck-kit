@@ -11,7 +11,7 @@
 //   d.cover({ title: "資料名", date: "2026年11月" });
 //   d.chapter("1.", "章題");
 //   const s = d.base("テーマ", "このページの結論を言い切る。", { focus: "見る所", ask: "聴講者の疑問 → 答えの場所" });
-//   d.blockTable(s, { cols: [...], rows: [...] });
+//   d.compareTable(s, { cols: [...], rows: [...] });
 //   d.finalize("out.pptx");
 //
 // 単位はインチ、文字は pt。座標の既定値は振り返り報告書の build.js の実測値。
@@ -59,6 +59,8 @@ const PALETTES = {
 }; // テーマで差し替わる（createDeck の opts.theme）
 // Before/After の面（4.2）。中のブロックは白にする
 const BA_BG = { before: "EEF0F3", after: "E4EDF8" };
+// 段階の帯・実績の帯の中間の灰。濃い地の組では createDeck で作り直す
+let NEUTRAL = "DADDE1";
 // 区分色（ガント・積み上げ棒・内訳で同じ名前・同じ色・同じ順にする。5.1）。002B5C は白文字になり強く見えるので、主役の区分だけに使う
 const CAT = ["AFC6A6", "E5C47F", "D3A39C", "DADDE1", "002B5C"];
 // 別系統の区分（費目など。面積棒 p38 の値）
@@ -141,6 +143,12 @@ const isDark = hex => { const n = parseInt(hex, 16), r = n >> 16, g = (n >> 8) &
 // 明るさと読みやすさ（WCAG の相対輝度と明暗比）
 const relLum = hex => { const ch = [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]; };
 const contrast = (a, b) => { const x = relLum(a), y = relLum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+// 本文の地が濃い色の組（white＝地の色が、ink＝文字の色より暗い）。濃い地の組では、white は地の色、ink は明るい文字の色
+const darkPage = () => relLum(C.white) < relLum(C.ink);
+const darkText = () => (darkPage() ? C.white : C.ink); // 明るい塗りの上の文字
+const lightText = () => (darkPage() ? C.ink : C.white); // 暗い塗りの上の文字
+// 塗りの上の文字。薄い地の組は「暗い塗りは白」。濃い地の組は、地の色と文字の色のうち読めるほうを選ぶ
+const textOn = hex => (darkPage() ? (contrast(C.white, hex) >= contrast(C.ink, hex) ? C.white : C.ink) : isDark(hex) ? C.white : C.ink);
 // PNG の画素を読む（8bit・非インターレースだけ。背景の絵の上で文字が読めるかを確かめるのに使う）。読めなければ null
 const PNG_CACHE = {};
 const pngReader = file => {
@@ -430,6 +438,9 @@ function createDeck(pres, opts = {}) {
     CAT[4] = C.emph; // 主役の区分の色
   }
   else deckWarn("[deck-parts] 色の組が既定のまま。題材に合わせて theme を決める（名前で選ぶ: " + Object.keys(PALETTES).join("・") + "。または { emph: \"強調の色\" }）。決めた理由を build.js の先頭に書く");
+  // 直接書いた薄い灰・薄い面は、濃い地の組では地の色と文字の色の間から作る
+  Object.assign(BA_BG, darkPage() ? { before: mixHex(C.white, C.ink, 0.12), after: C.strong } : { before: "EEF0F3", after: "E4EDF8" });
+  NEUTRAL = darkPage() ? mixHex(C.white, C.ink, 0.2) : "DADDE1";
   // 書体
   if (TH.font.face) F = String(TH.font.face);
   FHEAD = TH.font.heading ? String(TH.font.heading) : F;
@@ -591,20 +602,20 @@ function createDeck(pres, opts = {}) {
       if (ox > 0.05 && oy > 0.08 && !covers) warnTheme(`${type}.${name}.obj${i}`, `${type} の ${name} の文字に、飾り（objects[${i}]）がかかる。飾りか boxes.${name} の位置・幅を替える`);
     });
   };
-  // 本文のページの点検：本文の領域は薄い地で、飾りを入れない（図の色と文字は、薄い地を前提にしている）
+  // 本文のページの点検：本文の領域は、図の文字の色（ink・soft）が読める無地で、飾りを入れない（薄い地か、濃い地の色の組の地）
   if (MASTER.content && MASTER.content.drawn) {
     const m = MASTER.content, area = { x: M, y: BODY, w: BW, h: BOTTOM - BODY };
     const samples = [];
     for (let i = 0; i < 48; i++) for (let j = 0; j < 20; j++) samples.push(colorAt("content", area.x + area.w * (i + 0.5) / 48, area.y + area.h * (j + 0.5) / 20));
     const dark = samples.filter(c => contrast(C.ink, c) < 7 || contrast(C.soft, c) < 4.5).length / samples.length;
-    if (dark > 0.5) warnTheme("content.dark", "本文のページの地が濃く、図の文字が読めない。本文のページは白か薄い色にする（濃い地は表紙・章扉・区切りだけ）");
+    if (dark > 0.5) warnTheme("content.dark", "本文のページの地が、図の文字の色と近くて読めない。本文のページは白か薄い色にするか、濃い地なら colors に濃い地の色の組（white＝地の色、ink＝明るい字）を書く");
     else if (dark > 0.005) warnTheme("content.busy", `本文の領域（y ${BODY}〜${BOTTOM}）に、濃い絵や模様がかかっている（約 ${Math.round(dark * 100)}%）。薄くするか、領域の外へ寄せる`);
     m.objects.forEach((o, i) => {
       if ((o.transparency ?? 0) >= 80) return;
       const ox = Math.min(area.x + area.w, o.x + o.w) - Math.max(area.x, o.x), oy = Math.min(area.y + area.h, o.y + o.h) - Math.max(area.y, o.y);
       if (ox > 0.05 && oy > 0.05) warnTheme(`content.in${i}`, `本文のページの飾り objects[${i}]（${o.type}）が、本文の領域（x ${M}〜${(W - M).toFixed(2)}、y ${BODY}〜${BOTTOM}）に入る。外へ寄せるか、layout.bodyBottom で本文の下端を上げる`);
     });
-    if (!m.bgImage && contrast(C.ink, m.bgColor) < 7) warnTheme("content.bg", `本文のページの地（${m.bgColor}）が濃い。白か薄い色にする`);
+    if (!m.bgImage && contrast(C.ink, m.bgColor) < 7) warnTheme("content.bg", `本文のページの地（${m.bgColor}）の上で、図の文字（ink）が読みにくい。白か薄い色にするか、濃い地なら colors に濃い地の色の組を書く`);
   }
   // 前面を薄くする白（echo・overlay）は、本文の地の色に合わせる
   const PAGE_BG = () => (MASTER.content && MASTER.content.drawn && !MASTER.content.bgImage ? MASTER.content.bgColor : C.white);
@@ -675,6 +686,7 @@ function createDeck(pres, opts = {}) {
   // 面の中の文字の大きさ：面の高さから決め（行の高さの約 1/1.6）、幅に入るまで下げる。下限 16pt・上限 28pt（構成比の区画、ツリーマップ）
   const areaFs = (text, w, h, lines = 1, lo = FS.body, hi = 28) => { let f = Math.max(lo, Math.min(hi, Math.floor(h * 72 / (lines * 1.6)))); const t = String(text).split("\n").reduce((a, b) => (em(b) > em(a) ? b : a), ""); while (f > lo && textW(t, f) > w - 0.16) f -= 1; return f; };
   // 文字の大きさの下限（2026-11-27 に一段上げた）：図の中の文字は 18pt 以上（本文は 19pt）。16pt は密な図（スイムレーンの工程名）だけ。テーマで本文を下げたときは、その大きさまで。フッターと表紙の外は除く
+  const SUB_PT = 14; // 見る所の点がある散布図で、ほかの文字の大きさ
   let denseFig = false;
   const minFig = () => Math.min(denseFig ? 16 : 18, FS.body);
   const SMALL_SEEN = new Set(); let smallOK = false, inChrome = false; // inChrome：題・リード・ナビなど、図ではない文字を描く間。smallOK：付箋のボード（ブレストの量を優先する例外）を描く間だけ点検しない
@@ -716,7 +728,16 @@ function createDeck(pres, opts = {}) {
 
   // ---- 骨格 ----
   // フッター：既定はページ番号だけを右下に（テーマの footer で替わる）。opts.footer が "band" なら、濃紺の帯に、左に表記・中央にページ番号・右にロゴ
-  const footer = (s, type = "content") => { if (MASTER[type] && MASTER[type].footer === false) return; inFooter = true; try { footer0(s, type); } finally { inFooter = false; } };
+  // 図形の名前 "dk:…" は、型へ移す工程（scripts/into_template.py）が役割を見分ける目印。見た目は変わらない
+  const footer = (s, type = "content") => {
+    if (MASTER[type] && MASTER[type].footer === false) return;
+    const { addText, addShape, addImage } = s;
+    s.addText = (t, o) => addText.call(s, t, { objectName: "dk:footer", ...o });
+    s.addShape = (t, o) => addShape.call(s, t, { objectName: "dk:footer", ...o });
+    s.addImage = o => addImage.call(s, { objectName: "dk:footer", ...o });
+    inFooter = true;
+    try { footer0(s, type); } finally { inFooter = false; Object.assign(s, { addText, addShape, addImage }); }
+  };
   // フッターの文字の色：footer.color。指定がなくて地が濃ければ白
   const FOOT_COLOR = FT.color !== undefined ? hexOf(FT.color, undefined) : undefined;
   const footColor = (type, box, def) => FOOT_COLOR ?? (MASTER[type] && worstContrast(type, box, def) < 3 && worstContrast(type, box, C.white) > worstContrast(type, box, def) ? C.white : def);
@@ -725,7 +746,7 @@ function createDeck(pres, opts = {}) {
   const pageNumberBox = (s, type, PNB) => {
     const n = page, size = PNB.size ?? Math.min(FS.note, FOOT_FS), box = { x: PNB.x ?? W - M - 1.2, y: PNB.y ?? H - 0.5, w: PNB.w ?? 1.2, h: PNB.h ?? 0.3 };
     const color = PNB.color !== undefined ? hexOf(PNB.color, C.soft) : footColor(type, box, C.soft), fmt = String(PNB.format ?? "{n}");
-    const draw = () => T(s, fmt.replace(/\{n\}/g, String(n)).replace(/\{total\}/g, String(page)), { ...box, fontSize: size, bold: !!PNB.bold, color, align: PNB.align || "right", valign: "middle", wrap: false });
+    const draw = () => T(s, fmt.replace(/\{n\}/g, String(n)).replace(/\{total\}/g, String(page)), { objectName: "dk:pageno", ...box, fontSize: size, bold: !!PNB.bold, color, align: PNB.align || "right", valign: "middle", wrap: false });
     if (fmt.includes("{total}")) later(() => { const k = inFooter; inFooter = true; try { draw(); } finally { inFooter = k; } });
     else draw();
   };
@@ -750,18 +771,18 @@ function createDeck(pres, opts = {}) {
       let tx = M;
       if (LOGO && !plainFoot) { s.addImage({ path: LOGO, altText: "ロゴ", x: M, y: rowY + 0.13 - LOGO_BOX.h / 2, w: LOGO_BOX.w, h: LOGO_BOX.h }); tx = M + LOGO_BOX.w + 0.2; }
       if (lined) { if (!MASTER[type] || !MASTER[type].drawn) hline(s, M, H - 0.52, BW); T(s, FOOT_TEXT, { x: tx, y: H - 0.44, w: BW - 1.2 - (tx - M), h: 0.26, fontSize: Math.min(FS.note, FOOT_FS), color: col(C.gray), valign: "middle", wrap: false }); }
-      if (NUM_ON) T(s, String(page), { x: W - M - 1, y: rowY, w: 1, h: 0.26, fontSize: Math.min(FS.note, FOOT_FS), color: col(C.gray), align: "right", valign: "middle", wrap: false });
-      if (CONF) { const cw = textW(CONF, Math.min(FS.note, FOOT_FS)) + 0.1, right = W - M - (NUM_ON ? textW(String(page), Math.min(FS.note, FOOT_FS)) + 0.3 : 0); T(s, CONF, { x: right - cw, y: rowY, w: cw, h: 0.26, fontSize: Math.min(FS.note, FOOT_FS), bold: true, color: col(C.ink), align: "right", valign: "middle", wrap: false }); }
+      if (NUM_ON) T(s, String(page), { objectName: "dk:pageno", x: W - M - 1, y: rowY, w: 1, h: 0.26, fontSize: Math.min(FS.note, FOOT_FS), color: col(C.gray), align: "right", valign: "middle", wrap: false });
+      if (CONF) { const cw = textW(CONF, Math.min(FS.note, FOOT_FS)) + 0.1, right = W - M - (NUM_ON ? textW(String(page), Math.min(FS.note, FOOT_FS)) + 0.3 : 0); T(s, CONF, { objectName: "dk:conf", x: right - cw, y: rowY, w: cw, h: 0.26, fontSize: Math.min(FS.note, FOOT_FS), bold: true, color: col(C.ink), align: "right", valign: "middle", wrap: false }); }
       return;
     }
     const band = BAND ? hexOf(BAND, C.emph) : C.emph;
     // 帯の上の文字：帯が明るい色なら文字の色（ink）、暗い色なら白（明るい帯に白い文字は読めない）
-    const onBand = FOOT_COLOR ?? (relLum(band) > 0.35 ? C.ink : C.white);
+    const onBand = FOOT_COLOR ?? (relLum(band) > 0.35 ? darkText() : lightText());
     rect(s, 0, H - FH, W, FH, band);
     if (COPY) T(s, COPY, { x: 0.28, y: H - FH, w: 5, h: FH, fontSize: Math.min(FS.note, FOOT_FS), color: onBand, valign: "middle", wrap: false });
-    if (NUM_ON) T(s, String(page), { x: W / 2 - 0.5, y: H - FH, w: 1, h: FH, fontSize: 11, color: onBand, align: "center", valign: "middle" });
+    if (NUM_ON) T(s, String(page), { objectName: "dk:pageno", x: W / 2 - 0.5, y: H - FH, w: 1, h: FH, fontSize: 11, color: onBand, align: "center", valign: "middle" });
     if (LOGO) s.addImage({ path: LOGO, altText: "ロゴ", x: W - 0.28 - LOGO_BOX.w, y: H - FH + (FH - LOGO_BOX.h) / 2, w: LOGO_BOX.w, h: LOGO_BOX.h });
-    if (CONF) { const cw = textW(CONF, Math.min(FS.note, FOOT_FS)) + 0.1, right = W - 0.28 - (LOGO ? LOGO_BOX.w + 0.25 : 0); T(s, CONF, { x: right - cw, y: H - FH, w: cw, h: FH, fontSize: Math.min(FS.note, FOOT_FS), bold: true, color: onBand, align: "right", valign: "middle", wrap: false }); }
+    if (CONF) { const cw = textW(CONF, Math.min(FS.note, FOOT_FS)) + 0.1, right = W - 0.28 - (LOGO ? LOGO_BOX.w + 0.25 : 0); T(s, CONF, { objectName: "dk:conf", x: right - cw, y: H - FH, w: cw, h: FH, fontSize: Math.min(FS.note, FOOT_FS), bold: true, color: onBand, align: "right", valign: "middle", wrap: false }); }
   };
 
   // タイトルの点検：タイトルは、いまどの話かの項目名だけ（長い命題文・文末の「。」・「：」でつないだ要点は、リードへ移す）（2.1、既定4）
@@ -917,7 +938,7 @@ function createDeck(pres, opts = {}) {
   };
   // 題が、そのページで扱う中身の名前か。題の最後の「の」より後の言葉（「全体像」「内訳」のような形の言葉なら、その前）を、
   // 「と」で分けて、それぞれが図の見出し・札の見出し・リード・図の文字のどこかにあるかを見る。無い言葉を返す
-  const TITLE_FORM = /^(全体|全体像|概要|まとめ|一覧|内訳|流れ|比較|推移|分布|関係|構成|構成比|状況|現状|計画|進め方|仕組み|方針|分析|検討|ポイント|今後|紹介|説明|事業|サービス|コンセプト|分解|動向|位置づけ|体制|推進体制|役割|分担|役割分担|決裁|承認|依頼|お願い|会社概要|沿革|ねらい|目的|背景|原因|課題|解決策|選択肢|強み|実績|違い|演習)$/;
+  const TITLE_FORM = /^(全体|全体像|概要|まとめ|一覧|内訳|流れ|比較|推移|分布|関係|構成|構成比|状況|現状|計画|進め方|マイルストーン|ロードマップ|仕組み|方針|分析|検討|ポイント|今後|紹介|説明|事業|サービス|コンセプト|分解|動向|位置づけ|体制|推進体制|役割|分担|役割分担|決裁|承認|依頼|お願い|会社概要|沿革|ねらい|目的|背景|原因|課題|解決策|選択肢|強み|実績|違い|演習)$/;
   const titleMiss = (title, text) => {
     const hay = String(text).normalize("NFKC").replace(/\s/g, "").toLowerCase();
     const chunks = String(title).normalize("NFKC").replace(/\s|\([^()]*\)/g, "").split(/(?<=[一-龠々ァ-ヴーA-Za-z0-9])の/).filter(Boolean);
@@ -961,8 +982,8 @@ function createDeck(pres, opts = {}) {
     if (title) {
       checkTitle(title, tb.w, tb.size);
       checkReadable("content", "title", tb, tb.color, title, tb.size);
-      if (ACTION) T(s, title, { ...boxText(tb), y: tb.y - 0.12, h: 0.95, fontSize: 20, valign: "middle", lineSpacingMultiple: 1.2 });
-      else T(s, title, boxText(tb));
+      if (ACTION) T(s, title, { objectName: "dk:title", ...boxText(tb), y: tb.y - 0.12, h: 0.95, fontSize: 20, valign: "middle", lineSpacingMultiple: 1.2 });
+      else T(s, title, { objectName: "dk:title", ...boxText(tb) });
       // 題に副題を付けない（2026-11-24。題は項目名だけ・薄い補足の文字を足さない）。題は、そのページで扱う中身の名前にする
       if (o.sub && !ACTION) warn(`題に副題を付けない（${o.sub}）。題は扱う中身の名前だけにする`);
     }
@@ -975,7 +996,7 @@ function createDeck(pres, opts = {}) {
       // 置き場所の高さではなく、実際の行数の下端で確かめる（2行のリードが図の見出しに寄る）
       const th = n * lineH(lb.size, 1.2), low = lb.valign === "bottom" ? lb.y + lb.h : lb.valign === "middle" ? lb.y + (lb.h + th) / 2 : lb.y + th;
       if (low > BODY - LEAD_GAP + 0.005) warnTheme("content.leadLow", `P.${page} のリード（${n}行）の下端 y ${low.toFixed(2)} が、本文の領域（y ${BODY}。図の見出しを含む）に近すぎる。layout.leadY・boxes.lead の y を上げるか、sizes.lead を下げる（このページだけなら、リードを1行に縮める）`);
-      T(s, t, { ...boxText(lb), lineSpacingMultiple: 1.2 });
+      T(s, t, { objectName: "dk:lead", ...boxText(lb), lineSpacingMultiple: 1.2 });
     }
     inChrome = false;
     BRANDS_ON[page] = {}; // 題とリードに出た製品名は数えない（アイコンが要るのは、図の中の要素として出したとき）
@@ -989,7 +1010,7 @@ function createDeck(pres, opts = {}) {
     const b = boxOf(type, name, def);
     checkReadable(type, name, b, b.color, String(text), b.size);
     inChrome = true;
-    T(s, text, { x: b.x, y: b.y, w: b.w, h: b.h, fontSize: b.size, color: b.color, ...(b.bold ? { bold: true } : {}), ...(b.align ? { align: b.align } : {}), ...(b.valign ? { valign: b.valign } : {}), ...(b.font && b.font !== F ? { fontFace: b.font } : {}), ...extra });
+    T(s, text, { objectName: `dk:${type}:${name}`, x: b.x, y: b.y, w: b.w, h: b.h, fontSize: b.size, color: b.color, ...(b.bold ? { bold: true } : {}), ...(b.align ? { align: b.align } : {}), ...(b.valign ? { valign: b.valign } : {}), ...(b.font && b.font !== F ? { fontFace: b.font } : {}), ...extra });
     inChrome = false;
   };
 
@@ -1012,7 +1033,7 @@ function createDeck(pres, opts = {}) {
       { const h1 = Math.min(b.h, lineH(b.size, 1.1)); used.push({ name, x: b.x, w: b.w, h: h1, y: b.valign === "top" ? b.y : b.y + (b.h - h1) / 2 }); }
       checkReadable("cover", name, b, b.color, text, b.size);
       inChrome = true;
-      T(s, text, { x: b.x, y: b.y, w: b.w, h: b.h, fontSize: b.size, color: b.color, align: b.align, valign: b.valign, ...(b.bold ? { bold: true } : {}), ...(b.font && b.font !== F ? { fontFace: b.font } : {}), ...extra });
+      T(s, text, { objectName: `dk:cover:${name}`, x: b.x, y: b.y, w: b.w, h: b.h, fontSize: b.size, color: b.color, align: b.align, valign: b.valign, ...(b.bold ? { bold: true } : {}), ...(b.font && b.font !== F ? { fontFace: b.font } : {}), ...extra });
       inChrome = false;
     };
     // 題が置き場所に1行で収まらないときは、2行分の高さがあれば2行、無ければ下げて1行に保つ
@@ -1056,7 +1077,7 @@ function createDeck(pres, opts = {}) {
     } else {
       put("kicker", o.kicker, { ...left, y: custom ? tdef.y - 0.5 : 2.05, h: 0.4, size: 14, bold: true, valign: "top" }, { charSpacing: 4 });
       put("title", coverTitle, { x: 0, y: 2.6, w: W, h: 1.0, size: coverFs, bold: true, font: FHEAD, valign: "top" }, { fontSize: coverFs });
-      if (!custom) s.addShape(SH.LINE, { x: W / 2 - 0.6, y: 3.85, w: 1.2, h: 0, line: { color: "E6F0FA", width: 2.25 } });
+      if (!custom) s.addShape(SH.LINE, { objectName: "dk:cover:deco", x: W / 2 - 0.6, y: 3.85, w: 1.2, h: 0, line: { color: "E6F0FA", width: 2.25 } });
       put("sub", o.sub, { ...left, ...(noSubSlot ? { x: own.date.x, w: own.date.w, align: own.date.align || align } : {}), y: subY, h: tight ? 0.34 : 0.5, size: tight ? 16 : 18, color: MASTER.cover ? C.soft : "666666", valign: "top" });
       const ownAffil = custom && MASTER.cover.boxes.affil;
       const ownDate = own.date;
@@ -1070,12 +1091,12 @@ function createDeck(pres, opts = {}) {
       if (lbx) {
         const b = fitBox(COVER.logo, lbx.w ?? 2.4, lbx.h ?? 0.6), bw = lbx.w ?? b.w;
         const x = (lbx.x ?? M) + (lbx.align === "right" ? bw - b.w : lbx.align === "center" ? (bw - b.w) / 2 : 0);
-        s.addImage({ path: COVER.logo, altText: "ロゴ", x, y: lbx.y ?? 0.5, w: b.w, h: b.h });
+        s.addImage({ objectName: "dk:cover:logo", path: COVER.logo, altText: "ロゴ", x, y: lbx.y ?? 0.5, w: b.w, h: b.h });
       } else {
         const pos = COVER.logoPos || "top-left", b = fitBox(COVER.logo, 2.4, 0.6);
         const x = pos === "top-right" ? W - M - b.w : pos === "center" ? (W - b.w) / 2 : M;
         const y = pos === "center" ? (full ? (o.kicker ? 1.95 : 2.45) : 2.6) - b.h - 0.1 : 0.5;
-        s.addImage({ path: COVER.logo, altText: "ロゴ", x, y, w: b.w, h: b.h });
+        s.addImage({ objectName: "dk:cover:logo", path: COVER.logo, altText: "ロゴ", x, y, w: b.w, h: b.h });
       }
     }
     footer(s, "cover");
@@ -1150,9 +1171,9 @@ function createDeck(pres, opts = {}) {
     const n = NAV.length, y0 = 1.75, pitch = Math.min(0.7, (BOTTOM - y0) / n), fsz = pitch < 0.55 ? 18 : 22;
     later(() => NAV.forEach((nv, i) => {
       const y = y0 + i * pitch, on = o.active === undefined || o.active === nv.ch, col = on ? C.ink : C.pale;
-      T(s, String(i + 1), { x: M + 0.1, y, w: 0.5, h: pitch, fontFace: FNUM, fontSize: fsz, bold: true, color: on ? C.gray : C.pale, valign: "middle", wrap: false });
-      T(s, nv.name, { x: M + 0.7, y, w: 6, h: pitch, fontSize: fsz, bold: true, color: col, valign: "middle", wrap: false });
-      if (o.pages !== false && PAGE[`ch${nv.ch}`] !== undefined) T(s, `P.${PAGE[`ch${nv.ch}`]}`, { x: M + 6.8, y, w: 1, h: pitch, fontSize: FS.note, color: C.faint, valign: "middle", wrap: false });
+      T(s, String(i + 1), { objectName: `dk:agenda:no:${i}`, x: M + 0.1, y, w: 0.5, h: pitch, fontFace: FNUM, fontSize: fsz, bold: true, color: on ? C.gray : C.pale, valign: "middle", wrap: false });
+      T(s, nv.name, { objectName: `dk:agenda:name:${i}`, x: M + 0.7, y, w: 6, h: pitch, fontSize: fsz, bold: true, color: col, valign: "middle", wrap: false });
+      if (o.pages !== false && PAGE[`ch${nv.ch}`] !== undefined) T(s, `P.${PAGE[`ch${nv.ch}`]}`, { objectName: `dk:agenda:page:${i}`, x: M + 6.8, y, w: 1, h: pitch, fontSize: FS.note, color: C.faint, valign: "middle", wrap: false });
     }));
     return s;
   };
@@ -1196,7 +1217,7 @@ function createDeck(pres, opts = {}) {
     });
     const idle = color(NAVT.color, dark ? "D5DBE5" : C.soft);
     const onFill = color(NAVT.activeFill, dark ? C.white : C.emph);
-    const on = color(NAVT.activeColor, L.tabs || L.bar ? (relLum(onFill) > 0.35 ? C.ink : C.white) : dark ? C.white : C.ink);
+    const on = color(NAVT.activeColor, L.tabs || L.bar ? (relLum(onFill) > 0.35 ? darkText() : lightText()) : dark ? C.white : C.ink);
     const base0 = color(NAVT.fill, C.tint);
     if (L.bar) rect(s, L.x, L.y, L.w, L.h, base0);
     L.items.forEach(o => {
@@ -1286,54 +1307,8 @@ function createDeck(pres, opts = {}) {
     // 小見出し（tag）があるときは、小見出しのすぐ下から上詰めで置く（上下中央だと間が空く）
     T(s, cellRuns(cell, o), { x: x + PAD.x, y: cell.tag ? y + 0.32 : y, w: w - 2 * PAD.x, h: cell.tag ? h - 0.4 : h, valign: cell.tag ? "top" : "middle", align: cell.align, lineSpacingMultiple: 1.25 });
   };
-  // 塗りブロックの表：列見出しと行見出しは塗らず、セルは独立した矩形、間は白い溝（4.1）。addTable と罫線を使わない（既定1）
-  //   o.cols: [{ head, w?, strong?, example?, ref? }]（w を省いた列は等分）
-  //   o.rows: [{ label?, no?, h?, strong?, cells: [cell, ...] }]（cell.span で複数列にまたがる1本の帯。strong＝選ぶ1行を濃い塗り＋太字＋行全体の ink 枠で示す）
-  //   o.x, o.w, o.y（最初の行の上端。既定 2.75）, o.headY, o.labelW, o.gap（溝。既定 GAP.std）, o.rowGap, o.rowH（数か配列。省くと一番高い行に全行をそろえる）, o.onFace（面の上ではセルを白）
-  const blockTable = (s, o) => {
-    warn("文字を入れる表（blockTable）は使わない。全部読まないと分からない表は、表の意味をなさない。項目ごとの箇条書き（points）か、図にする");
-    // 溝：列の間は狭く、行の間は広く（縦横同じ幅だと格子に見え、読む向きが決まらない。調査 1.0）
-    const gap = o.gap ?? GAP.dense, rg = o.rowGap ?? 0.16;
-    const x0 = o.x ?? M, wAll = o.w ?? (W - M - x0);
-    const hasLabel = o.rows.some(r => r.label);
-    const lw = hasLabel ? (o.labelW ?? 1.7) : 0, lg = hasLabel ? 0.15 : 0;
-    const cx0 = x0 + lw + lg, cwAll = wAll - lw - lg;
-    const fixed = o.cols.reduce((a, c) => a + (c.w || 0), 0) + gap * (o.cols.length - 1);
-    const flexN = o.cols.filter(c => !c.w).length, fw = flexN ? (cwAll - fixed) / flexN : 0;
-    const xs = []; let x = cx0;
-    o.cols.forEach(c => { const w = c.w || fw; xs.push([x, w]); x += w + gap; });
-    const y0 = o.y ?? 2.75, hy = o.headY ?? y0 - 0.38;
-    const wOf = (j, span = 1) => xs[j + span - 1][0] + xs[j + span - 1][1] - xs[j][0];
-    // 行の高さ：指定がなければ、全行を一番高い行に合わせる（4.1-7）。本文の下端まで空くときは行を広げて面を埋める（6.2「空いた面」。広げるのは 1.4 まで。o.compact で止める）
-    const need = o.rows.map(r => { let j = 0; return Math.max(0.7, ...r.cells.map(c => { const span = (c && c.span) || 1, h = cellNeed(c, wOf(j, span), o); j += span; return h; }), r.label ? lineCount(r.label, FS.head, lw) * lineH(FS.head, 1.2) : 0); });
-    const fillH = o.compact ? 0 : Math.min(1.4, ((o.bottom ?? BOTTOM) - y0 - rg * (o.rows.length - 1)) / o.rows.length);
-    const rhs = o.rows.map((r, i) => r.h ?? (Array.isArray(o.rowH) ? o.rowH[i] : o.rowH) ?? Math.max(fillH, ...need));
-    // 列見出し：塗らず、下線を引かず、bold gray を最初の行の上に置く（4.1-3）
-    // 列見出し：塗らず、下線を引かない。比べる対象の名前なので bold ink（灰だと表の中で一番弱い文字になる。調査 1.0）
-    o.cols.forEach((c, j) => c.head && T(s, c.head, { x: xs[j][0], y: hy, w: xs[j][1], h: 0.3, fontSize: FS.block, bold: true, color: c.ref ? C.soft : C.ink, valign: "bottom", wrap: false }));
-    let y = y0;
-    const rowY = [];
-    o.rows.forEach((r, i) => {
-      const rh = rhs[i];
-      rowY.push(y);
-      // 行見出し：塗らず bold ink、番号は gray＋全角スペース（4.1-4）
-      if (r.label) T(s, r.no !== undefined ? [{ text: `${r.no}　`, options: { color: C.gray } }, { text: r.label }] : r.label, { x: x0, y, w: lw, h: rh, fontSize: FS.head, bold: true, valign: "middle", lineSpacingMultiple: 1.2 });
-      let j = 0;
-      r.cells.forEach(c => {
-        const span = (c && c.span) || 1;
-        // 行の強調（選択肢が行に並ぶ表で、選ぶ1行を示す）：セルを濃い塗り・太字・1段大きい文字にする
-        const cc = r.strong && c ? (typeof c === "string" ? { head: c, strong: true } : { ...c, strong: true }) : c;
-        drawCell(s, xs[j][0], y, wOf(j, span), rh, cc, { ...o.cols[j], onFace: o.onFace, headFs: r.strong ? (o.headFs ?? FS.block) + 2 : o.headFs, bodyFs: o.bodyFs });
-        j += span;
-      });
-      // 行全体を ink 2pt の枠1本で囲む（セルごとに枠を付けない）
-      if (r.strong) rect(s, cx0 - 0.02, y - 0.02, cwAll + 0.04, rh + 0.04, null, { color: C.emph, width: 2 });
-      y += rh + rg;
-    });
-    const bottom = y - rg;
-    if (bottom > BOTTOM + 0.05) warn(`表の下端 ${bottom.toFixed(2)} が本文の下端 ${BOTTOM} を超える`);
-    return { xs, rowY, rowH: rhs, bottom, headY: hy };
-  };
+  // 塗りブロックの表（文字を入れる表）は、2026-12-03 に部品から削除した（全部読まないと分からない）
+  const blockTable = () => { throw new Error("blockTable は削除した（2026-12-03）。項目ごとの箇条書き（points）か、図にする。比べるなら、軸を満たすかどうかに言い直して compareTable の評価の丸にする"); };
 
   // 箇条書き（1列）：事実の列挙・活動報告・総括・知見は図にせず、これで書く（3章「事実の列挙」、既定5）
   //   items: [文字列 | { head, items: [文字列, ...] }]（head 付きは小見出し＋その下の箇条書き）
@@ -1409,7 +1384,7 @@ function createDeck(pres, opts = {}) {
         const { x, w } = tl.span(a, b), by = y + pH + pG;
         rect(s, x + 0.02, by, w - 0.04, bH, r.color);
         if (t) {
-          T(s, t, { x: x + 0.07, y: by, w: w - 0.09, h: bH, fontSize: fz, bold: dark, color: dark ? C.white : C.ink, valign: "middle", lineSpacingMultiple: 0.95 });
+          T(s, t, { x: x + 0.07, y: by, w: w - 0.09, h: bH, fontSize: fz, bold: dark, color: textOn(r.color), valign: "middle", lineSpacingMultiple: 0.95 });
           if (lineCount(t, fz, w - 0.09) > Math.floor(bH / lineH(fz, 0.95))) warn(`ガントの帯の文字があふれる（${t}）`);
         }
       });
@@ -1430,7 +1405,7 @@ function createDeck(pres, opts = {}) {
       const lx = M, ly = y0 + 0.02;
       rect(s, lx, ly + 0.04, 0.3, 0.1, null, { color: C.soft, width: 1, dashType: "dash" });
       T(s, "予定", { x: lx + 0.38, y: ly, w: 0.6, h: 0.18, fontSize: FS.note, color: C.soft, valign: "middle", wrap: false });
-      rect(s, lx, ly + 0.24, 0.3, 0.14, "DADDE1");
+      rect(s, lx, ly + 0.24, 0.3, 0.14, NEUTRAL);
       T(s, "実績", { x: lx + 0.38, y: ly + 0.22, w: 0.6, h: 0.18, fontSize: FS.note, color: C.soft, valign: "middle", wrap: false });
     }
     return { y0, rowY, LH, RG, rowMid: i => rowY[i] + LH / 2, bottom: rowsBottom };
@@ -1746,7 +1721,7 @@ function createDeck(pres, opts = {}) {
         gi.forEach((d, i) => {
           const col = Math.floor(i / R), row = i % R, sx = x + col * (sw + sg), sy = y + th + 0.04 + row * (sh + rg), on = d.pick || !key;
           // 選んだ付箋は左上に番号丸を置くため、本文の左余白を広げて丸と重ねない
-          s.addText(d.text, { shape: SH.RECTANGLE, x: sx, y: sy, w: sw, h: sh, fill: { color: b.color, transparency: on ? 0 : 45 }, line: d.pick ? { color: C.accent, width: 2.25 } : { type: "none" }, shadow: { type: "outer", color: "000000", opacity: 0.12, blur: 2, offset: 1, angle: 90 }, fontFace: F, fontSize: fz, color: on ? STICKY.text : STICKY.off, bold: !!d.pick, valign: "top", margin: d.pick ? [2.5, 2.5, 2, 10] : [2.5, 2.5, 2, 2.5], lineSpacingMultiple: 1.0, fit: "none" });
+          s.addText(d.text, { shape: SH.RECTANGLE, x: sx, y: sy, w: sw, h: sh, fill: { color: b.color, transparency: on ? 0 : 45 }, line: d.pick ? { color: C.accent, width: 2.25 } : { type: "none" }, shadow: { type: "outer", color: "000000", opacity: 0.12, blur: 2, offset: 1, angle: 90 }, fontFace: F, fontSize: fz, color: on ? STICKY.text : darkPage() ? "FFFFFF" : STICKY.off, bold: !!d.pick, valign: "top", margin: d.pick ? [2.5, 2.5, 2, 10] : [2.5, 2.5, 2, 2.5], lineSpacingMultiple: 1.0, fit: "none" });
           if (lineCount(d.text, fz, sw - (d.pick ? 0.18 : 0.07)) * lineH(fz, 1.0) > sh - 0.04) warn(`付箋の文字があふれる（${d.text.slice(0, 12)}…）`);
           checkWrap(d.text, fz, sw - (d.pick ? 0.18 : 0.07));
           if (d.pick) redDot(s, d.pick, sx - 0.02, sy - 0.02, 0.26);
@@ -2215,7 +2190,7 @@ function createDeck(pres, opts = {}) {
   //   items: [{ head, body, refKey? }]（refKey で右端に「根拠 P.n」）, o: { y0（2.45）, pitch（本文の下端までを等分、最大 1.1）, headFs（17）, bodyFs（15）, refPrefix }
   const points = (s, items, o = {}) => {
     const curTitle = (FOCUS[FOCUS.length - 1] || {}).title || "";
-    if (/要約|サマリー/.test(curTitle)) warn("要約を points（見出しと補足の文の羅列）で描かない。summary を使う：決めてほしいこと（結論）を上に1つ、根拠を下に3つまで並べて線でつなぐ（2026-11-25）");
+    if (/要約|サマリー/.test(curTitle)) warn("要約を points（見出しと補足の文の羅列）で描かない。summary を使う：左に決めてほしいこと（結論）と主役の値、右に根拠を2〜4行並べる");
     const y0 = o.y0 ?? 2.45, pitch = o.pitch ?? Math.min(1.25, (BOTTOM - y0) / items.length), hf = o.headFs ?? 22, bf = o.bodyFs ?? FS.lead; // 見出し 22pt・根拠 20pt（案B）
     const w = BW - (items.some(it => it.refKey) ? 1.4 : 0);
     items.forEach((it, i) => {
@@ -2303,109 +2278,61 @@ function createDeck(pres, opts = {}) {
     return { rowY: i => y0 + i * pitch + inset, X };
   };
 
-  // 要約（2026-11-25）：結論（決めてほしいこと）を上に1つ、根拠を下に 2〜4 個並べ、線でつなぐ（ピラミッド）。上から下へ読めば「何を決めるか → なぜか」が分かる
-  //   要約を points（見出しと補足の文の羅列）で描かない。根拠は「見出し1つ＋値1つ」で、補足の文を付けない
-  //   o.decision: { label?（"決めていただくこと"）, text（何を決めるか。全角20字まで）, value（決める額・数。主役の値 36pt で強調の色）, ask?（最後の1語。例 "を、今日決めていただきたい"）}
-  //   o.reasons: [{ head（根拠の言い切り。全角24字まで・2行まで）, value（根拠の数字。28pt 太字）, unit?（値の横の短い語。全角10字まで）, refKey? }]
-  //   o.link（つなぎの線の上の語。既定 "根拠"）, o.y0（2.35）
+  // 要約（2026-12-03 に作り直した）：左に決めること（主役の値を最も大きく）、右に根拠を 2〜4 行並べる。左から右へ読めば「何を決めるか → なぜか」が分かる
+  //   前の版は、横長の枠の下に根拠を並べ、折れ線でつないでいた。体制図のような見た目で、値が小さく散るのでやめた。箱も、つなぎの線も描かない
+  //   要約を points（見出しと補足の文の羅列）で描かない。根拠は「値1つ＋見出し1つ」で、補足の文を付けない
+  //   o.decision: { label?（"決めていただくこと"）, text（何を決めるか。全角12字まで）, value（決める額・数。主役の値 66pt で強調の色）, ask?（値のすぐ後ろの短い語。例 "の承認"）}
+  //   o.reasons: [{ head（根拠の言い切り。全角18字ほど・2行まで）, value（根拠の数字。36pt 太字）, unit?（値の下の短い語。全角10字まで）, refKey? }]
+  //   o.link（右の列の上の語。既定 "根拠"）, o.y0（上端 2.35）
   //   見る所は決めること（decision.value）。base の focus にその値を書く
   const summary = (s, o) => {
     const dc = o.decision || {}, rs = o.reasons || [];
     if (!dc.text || dc.value === undefined) warn("要約：決めてほしいこと（decision の text と value）を書く。要約の主役は、何を決めるか");
     if (rs.length < 2 || rs.length > 4) warn(`要約：根拠は 2〜4 個にする（${rs.length} 個）`);
-    const y0 = o.y0 ?? 2.35, bh = 1.15, VAL_FS = 28, HEAD_FS = FS.lead;
-    // 上：決めてほしいこと（強調の枠。この1か所だけ）
-    rect(s, M, y0, BW, bh, TINT, { color: C.emph, width: 2 });
-    T(s, dc.label || "決めていただくこと", { x: M + 0.3, y: y0 + 0.14, w: 6, h: 0.3, fontSize: FS.note, color: C.soft, valign: "middle", wrap: false });
-    const vt = String(dc.value ?? ""), vw = textW(vt, FOCUS_FS) + 0.15;
-    if (textW(dc.text || "", 24) > BW - vw - 0.9) warn(`要約：決めることの文が長い（${dc.text}）。全角20字までにする`);
-    T(s, dc.text || "", { x: M + 0.3, y: y0 + 0.48, w: BW - vw - 0.9, h: 0.55, fontSize: 24, bold: true, color: C.ink, valign: "middle", wrap: false });
-    focusValue(s, vt, { x: W - M - 0.3 - vw, y: y0 + 0.48, w: vw, h: 0.55, align: "right" });
-    // つなぎ：上の箱の下の真ん中から、根拠の列の真ん中へ、直角に折れる線
-    const n = Math.max(rs.length, 1), gap = 0.35, cw = (BW - gap * (n - 1)) / n, cx = i => M + i * (cw + gap) + cw / 2;
-    const ya = y0 + bh, yb = ya + 0.42, yc = yb + 0.3, ln = { color: C.faint, width: 1.5 };
-    s.addShape(SH.LINE, { x: W / 2, y: ya, w: 0, h: yb - ya, line: ln });
-    if (n > 1) s.addShape(SH.LINE, { x: cx(0), y: yb, w: cx(n - 1) - cx(0), h: 0, line: ln });
-    rs.forEach((r, i) => s.addShape(SH.LINE, { x: cx(i), y: yb, w: 0, h: yc - yb, line: ln }));
-    T(s, o.link ?? "根拠", { x: W / 2 + 0.12, y: ya + 0.06, w: 2, h: 0.28, fontSize: FS.note, color: C.soft, valign: "middle", wrap: false });
-    // 下：根拠の列（見出し → 値。補足の文は付けない）
-    rs.forEach((r, i) => {
-      const x = M + i * (cw + gap), y = yc + 0.2;
+    const y0 = o.y0 ?? 2.35, y1 = BOTTOM - 0.15, n = Math.max(rs.length, 1);
+    const TEXT_FS = 28, BIG_FS = 66, ASK_FS = 24, VAL_FS = FOCUS_FS, HEAD_FS = FS.lead;
+    // 左：決めること
+    const vt = String(dc.value ?? ""), ask = String(dc.ask ?? "");
+    const vw = textW(vt, BIG_FS) + 0.15, aw = ask ? textW(ask, ASK_FS) + 0.1 : 0;
+    const lw = Math.min(6.0, Math.max(4.2, vw + aw, textW(dc.text || "", TEXT_FS) + 0.1));
+    if (textW(dc.text || "", TEXT_FS) > lw) warn(`要約：決めることの文が長い（${dc.text}）。全角12字ほどまでにする`);
+    if (vw + aw > lw) warn(`要約：決める値が左の列に入らない（${vt}${ask}）。単位を「万」「億」にするか、ask を省く`);
+    const cy = (y0 + y1) / 2;
+    T(s, dc.label || "決めていただくこと", { x: M, y: cy - 1.55, w: lw, h: 0.36, fontSize: FS.note, color: C.soft, valign: "middle", wrap: false });
+    T(s, dc.text || "", { x: M, y: cy - 1.05, w: lw, h: 0.6, fontSize: TEXT_FS, bold: true, color: C.ink, valign: "middle", wrap: false });
+    focusValue(s, vt, { x: M, y: cy - 0.3, w: vw, h: 1.25, fontSize: BIG_FS });
+    if (ask) T(s, ask, { x: M + vw, y: cy + 0.28, w: aw, h: 0.5, fontSize: ASK_FS, bold: true, color: C.ink, valign: "bottom", wrap: false });
+    // 区切りの縦線1本
+    const dx = M + lw + 0.45;
+    s.addShape(SH.LINE, { x: dx, y: y0, w: 0, h: y1 - y0, line: { color: C.line, width: 1 } });
+    // 右：根拠の行（値を右揃えで縦にそろえ、その右に言い切り）
+    const rx = dx + 0.45, rw = W - M - rx;
+    T(s, o.link ?? "根拠", { x: rx, y: y0, w: 3, h: 0.36, fontSize: FS.note, color: C.soft, valign: "middle", wrap: false });
+    const valW = Math.max(1.4, ...rs.map(r => Math.max(textW(String(r.value ?? ""), VAL_FS), r.unit ? textW(r.unit, FS.note) : 0))) + 0.15;
+    const hx = rx + valW + 0.35, refW = rs.some(r => r.refKey) ? 1.2 : 0, hw = W - M - hx - refW;
+    if (hw < 2.4) warn("要約：根拠の言い切りを置く幅が足りない。値か、決める値を短くする");
+    const top = y0 + 0.48, rh = Math.min(1.4, (y1 - top) / n);
+    const rows = rs.map((r, i) => {
+      const y = top + i * rh;
+      if (i) hline(s, rx, y, rw, { color: C.line, width: 0.75 });
       if (r.body) warn(`要約：根拠に補足の文（body）を付けない（${r.head}）。言いたいことは head に1文で書き、数字は value に`);
-      const nl = lineCount(r.head, HEAD_FS, cw);
-      if (nl > 2) warn(`要約：根拠の見出しが ${nl} 行になる（${r.head}）。全角24字までに縮める`);
-      checkWrap(r.head, HEAD_FS, cw);
-      T(s, r.head, { x, y, w: cw, h: 0.8, fontSize: HEAD_FS, bold: true, color: C.ink, valign: "top", lineSpacingMultiple: 1.15 });
-      const runs = [{ text: String(r.value ?? ""), options: { fontSize: VAL_FS, bold: true, color: C.ink, fontFace: FNUM } }];
-      if (r.unit) runs.push({ text: "　" + r.unit, options: { fontSize: FS.note, color: C.soft } });
-      if (r.unit && String(r.unit).length > 10) warn(`要約：値の横の語が長い（${r.unit}）。全角10字まで`);
-      T(s, runs, { x, y: y + 1.0, w: cw, h: 0.6, valign: "middle", wrap: false });
-      if (r.refKey) ref(s, r.refKey, { x, y: y + 1.68, w: cw, align: "left", prefix: "根拠 " });
+      if (r.unit && String(r.unit).length > 10) warn(`要約：値の下の語が長い（${r.unit}）。全角10字まで`);
+      const uh = r.unit ? 0.34 : 0, vy = y + (rh - 0.62 - uh) / 2;
+      T(s, String(r.value ?? ""), { x: rx, y: vy, w: valW, h: 0.62, fontSize: VAL_FS, bold: true, color: C.ink, fontFace: FNUM, align: "right", valign: "middle", wrap: false });
+      if (r.unit) T(s, r.unit, { x: rx, y: vy + 0.62, w: valW, h: uh, fontSize: FS.note, color: C.soft, align: "right", valign: "middle", wrap: false });
+      const nl = lineCount(r.head, HEAD_FS, hw);
+      if (nl > 2) warn(`要約：根拠の言い切りが ${nl} 行になる（${r.head}）。全角18字ほどに縮める`);
+      checkWrap(r.head, HEAD_FS, hw);
+      T(s, r.head, { x: hx, y, w: hw, h: rh, fontSize: HEAD_FS, bold: true, color: C.ink, valign: "middle", lineSpacingMultiple: 1.15 });
+      if (r.refKey) ref(s, r.refKey, { x: W - M - refW, y: y + rh / 2 - 0.15, w: refW, align: "right", prefix: "根拠 " });
+      return { x: rx, y, w: rw, h: rh };
     });
-    const bottom = yc + 0.2 + 1.68 + 0.26;
-    if (bottom > BOTTOM + 0.05) warn(`要約の下端 ${bottom.toFixed(2)} が本文の下端を超える（o.y0 を上げる）`);
-    return { decision: { x: M, y: y0, w: BW, h: bh }, col: i => ({ x: M + i * (cw + gap), y: yc, w: cw, h: bottom - yc }) };
+    return { decision: { x: M, y: y0, w: lw, h: y1 - y0 }, row: i => rows[i], col: i => rows[i] };
   };
 
   // ---- 詳細な表・多段の樹形図・プロジェクトのガント ----
-  // 段階×観点の全体像（ジャーニーの表）：上に段階の矢羽、下に観点の行。1枚で高密度に見せる（FIT JOURNEY 並みの密度）
-  //   o.stages: [段階名]（"\n" で改行位置を指定）, o.tag: [小, 大]（左上の見出し。例 ["After", "あるべき姿"]）
-  //   o.rows: [{ label, h, cells: [cell, ...], align?: "center" }]
-  //     cell: 文字列（"\n" 区切りの行。先頭が "!" の行は赤字＝今回やってしまったこと等の注意）, null（破線の空枠）,
-  //           { span: n, text, frame?: true }（n 段階にまたがる1本の帯。会議の線の上に重ねる）, { people: [[役割, 社外?], ...] }（人のピクトを人数分）
-  //   o.gates: [{ at: j（段階 j の前の境。段階の数なら最後の後）, label, kind: "gate"|"meeting", strong? }]（審査ゲート＝赤の破線、既存の会議＝灰の破線）
-  //   o.face: "after" | "before" | null（面を敷く。反省の After と同じ面）, o.y0（会議名の行の上端、既定 2.1）, o.labelW（1.35）, o.fs（セルの文字 8.5）
-  //   1枚で全体像を見せる高密度のページなので、本文の下端（6.6）を越えて 7.0 まで使ってよい
-  const journeyMap = (s, o) => {
-    warn("段階×観点の表（journeyMap）は使わない。マス目に文を積む形は、全部読まないと分からない。段階の道（roadmap：駅と、次へ進む条件の値）で描く");
-    const n = o.stages.length, lw = o.labelW ?? 1.35, x0 = M + lw + 0.08, ag = o.gap ?? 0.06;
-    const cw = (W - M - x0 - ag * (n - 1)) / n, cx = j => x0 + j * (cw + ag), fs = o.fs ?? 8.5;
-    const y0 = o.y0 ?? 2.1, hy = y0 + 0.46, hh = o.headH ?? 0.5;
-    const total = o.rows.reduce((a, r) => a + r.h + 0.06, 0) - 0.06, bottom = hy + hh + 0.1 + total;
-    if (o.face) rect(s, M - 0.12, y0 - 0.1, W - 2 * M + 0.24, bottom - y0 + 0.22, BA_BG[o.face]);
-    const cellFill = o.face ? C.white : TINT;
-    if (o.tag) T(s, [{ text: o.tag[0], options: { color: C.gray, fontSize: FS.body, breakLine: true } }, { text: o.tag[1], options: { bold: true, fontSize: FS.head } }], { x: M, y: hy, w: lw, h: hh, valign: "middle", lineSpacingMultiple: 1.1 });
-    o.stages.forEach((nm, j) => {
-      s.addShape(j === 0 ? SH.PENTAGON : SH.CHEVRON, { x: cx(j), y: hy, w: j === n - 1 ? cw : cw + 0.12, h: hh, fill: { color: o.face ? C.white : TINT_STRONG }, line: { type: "none" } });
-      // 矢羽の中の文字枠は狭いため、文字は別の箱に置く（pptx-notes）
-      T(s, `${j + 1}. ${nm}`, { x: cx(j) + 0.06, y: hy, w: cw, h: hh, fontSize: FS.body, bold: true, align: "center", valign: "middle", lineSpacingMultiple: 1.0 });
-    });
-    let y = hy + hh + 0.1;
-    const rowY = [];
-    o.rows.forEach(r => {
-      rowY.push(y);
-      T(s, r.label, { x: M, y, w: lw, h: r.h, fontSize: FS.body, bold: true, valign: "middle", lineSpacingMultiple: 1.1 });
-      let j = 0;
-      r.cells.forEach(c => {
-        const span = (c && typeof c === "object" && c.span) || 1, x = cx(j), w = cx(j + span - 1) + cw - x;
-        j += span;
-        if (c === null) { rect(s, x, y, w, r.h, null, { color: C.line, width: 0.75, dashType: "dash" }); return; }
-        if (typeof c === "object" && c.people) {
-          rect(s, x, y, w, r.h, cellFill);
-          const k = c.people.length, sw = Math.min(0.42, (w - 0.06) / k), sx = x + (w - sw * k) / 2;
-          c.people.forEach(([role, ext], q) => {
-            person(s, sx + q * sw + sw / 2, y + 0.05, 0.1, ext ? C.pale : C.ink);
-            T(s, role, { x: sx + q * sw - 0.03, y: y + 0.29, w: sw + 0.06, h: 0.18, fontSize: k >= 6 ? 5.5 : 6.5, color: C.soft, align: "center", valign: "middle", wrap: false });
-          });
-          return;
-        }
-        const text = typeof c === "string" ? c : c.text;
-        rect(s, x, y, w, r.h, cellFill, typeof c === "object" && c.frame ? { color: C.emph, width: 0.75 } : null);
-        const ls = String(text).split("\n");
-        T(s, ls.map((l, q) => ({ text: l.replace(/^!/, ""), options: { color: l.startsWith("!") ? C.accent : (typeof c === "object" && c.frame ? C.ink : C.soft), breakLine: q < ls.length - 1 } })),
-          { x: x + 0.06, y, w: w - 0.12, h: r.h, fontSize: fs, valign: "middle", align: (typeof c === "object" && c.span) || r.align === "center" ? "center" : "left", lineSpacingMultiple: 1.15 });
-        if (lineCount(ls.join("\n"), fs, w - 0.12) * lineH(fs, 1.15) > r.h + 0.02) warn(`ジャーニーの「${r.label}」のセルの文字があふれる（${ls[0].slice(0, 10)}…）`);
-      });
-      y += r.h + 0.06;
-    });
-    (o.gates || []).forEach(g => {
-      const gx = g.at >= n ? cx(n - 1) + cw + ag / 2 : cx(g.at) - ag / 2, meet = g.kind === "meeting";
-      s.addShape(SH.LINE, { x: gx, y: y0 + 0.36, w: 0, h: bottom - y0 - 0.36, line: { color: meet ? C.gray : C.accent, width: g.strong ? 3 : meet ? 1 : 1.75, dashType: "dash" } });
-      T(s, g.label, { x: gx - 0.95, y: y0 - 0.06, w: 1.9, h: 0.42, fontSize: FS.body, bold: true, color: meet ? C.gray : C.accent, align: "center", valign: "bottom", lineSpacingMultiple: 1.05 });
-    });
-    if (bottom > BOTTOM + (FOOT_TEXT ? 0.3 : 0.4)) warn(`ジャーニーの表の下端 ${bottom.toFixed(2)} がフッターに近い（行の高さを詰める）`);
-    return { cx, cw, rowY, bottom };
-  };
+  // 段階×観点の表（ジャーニーの表）は、2026-12-03 に部品から削除した（マス目に文を積む形）
+  const journeyMap = () => { throw new Error("journeyMap は削除した（2026-12-03）。段階の道（roadmap：駅と、重要な段階の次へ進む条件の値）で描く"); };
 
   // 多段の樹形図（ロジックツリー）：左の1つのノードから右へ枝分かれし、1つのノードから2〜3本ずつ広がる（4.3 を多段にしたもの）
   //   o.root: { text, sub?, strong?, problem?, children: [ノード, ...] }（深さ 3〜4 まで。葉の数は 12 前後まで）
@@ -2509,58 +2436,58 @@ function createDeck(pres, opts = {}) {
     return { nodes };
   };
 
-  // RACI（役割の分担）：作業（行）×担当（列）のセルに、R・A・C・I の印だけを置く。セルに文字は入れない
-  //   R＝実行する（灰の濃い塗り）、A＝決める（強調の色。1つの作業に1人）、C＝相談を受ける（白抜き・濃い線）、I＝報告を受ける（白抜き・薄い線）
-  //   o.roles: [担当], o.rows: [{ name, marks: ["A", "R", "", …]（担当の順）, problem?（赤枠。A がいない・2人いる行）, note?（赤の短い札。省くと部品が「A がいない」などを書く） }]
-  //   o.legend（既定 true。印の意味を表の上に1行）, o.y0（表の本文の上端 3.05）, o.labelW（作業名の幅。省くと最長に合わせる）
-  //   A が無い・2つ以上ある行に problem を付けないと警告する（見せたい問題でないなら、表を直す）
+  // 役割の分担（RACI）：作業（行）×担当（列）のセルに、役割の言葉の札だけを置く（2026-12-03 に記号と凡例をやめた。R・A・C・I は直感で読めない）
+  //   札：決定（A。1つの作業に1人）、担当（R。実行する）、相談（C。相談を受ける）、共有（I。結果を知らされる）。重みは 決定 > 担当 > 相談 > 共有
+  //   o.roles: [担当の部署や役職], o.rows: [{ name, marks: ["A", "R", "", …]（担当の順。指定は記号のまま）, problem?（赤枠。決定がいない・2人いる行）, note?（赤の短い札。省くと部品が「決定者が不在」などを書く） }]
+  //   o.y0（表の本文の上端 2.8）, o.labelW（作業名の幅。省くと最長に合わせる）
+  //   problem の行があれば、そこだけを濃くし、ほかの行の札は灰にする。A が無い・2つ以上ある行に problem を付けないと警告する
   //   戻り値: { rowY, rh, colX(j), x0 } … 前面から指す位置
   const raciTable = (s, o) => {
     const roles = o.roles, rows = o.rows, nr = rows.length;
-    if (roles.length > 6) warn(`RACI の担当が ${roles.length} 列ある。6列までにする`);
-    if (nr > 8) warn(`RACI の作業が ${nr} 行ある。8行までにする（リードに効く作業だけ残す）`);
-    const lfs = FS.block, mfs = FS.block;
-    const lw = o.labelW ?? Math.max(2.4, ...rows.map(r => textW(r.name, lfs) + (r.problem ? textW(r.note || "A がいない", FS.body) + 0.3 : 0))) + 0.3;
+    if (roles.length > 6) warn(`役割の分担の担当が ${roles.length} 列ある。6列までにする`);
+    if (nr > 8) warn(`役割の分担の作業が ${nr} 行ある。8行までにする（リードに効く作業だけ残す）`);
+    const lfs = FS.block, noteOf = r => r.note || (r.marks.filter(k => k === "A").length === 0 ? "決定者が不在" : `決定者が${r.marks.filter(k => k === "A").length}人`);
+    const lw = o.labelW ?? Math.max(2.4, ...rows.map(r => textW(r.name, lfs) + (r.problem ? textW(noteOf(r), FS.body) + 0.3 : 0))) + 0.3;
     const x0 = M + lw, cw = (W - M - x0) / roles.length, colX = j => x0 + j * cw + cw / 2;
-    const y0 = o.y0 ?? 3.05, rh = Math.min(0.72, (BOTTOM + 0.1 - y0) / nr), dd = Math.min(0.46, rh - 0.16);
-    // R は灰の濃い塗り、A は強調の色。強調の色が文字の色と同じテーマ（navy）でも、A と R を見分けられるようにする
-    const ST = { R: [C.soft, C.white, C.soft, 1.25], A: [C.emph, C.white, C.emph, 1.25], C: [C.white, C.ink, C.ink, 1.5], I: [C.white, C.soft, C.gray, 1.25] };
-    const mark = (cx, cy, k, d0) => {
+    const y0 = o.y0 ?? 2.8, rh = Math.min(0.72, (BOTTOM + 0.1 - y0) / nr), ph = Math.min(0.44, rh - 0.14), pw = Math.min(1.0, cw - 0.2);
+    const WORD = { A: "決定", R: "担当", C: "相談", I: "共有" };
+    const hasProblem = rows.some(r => r.problem);
+    // [塗り, 字, 枠, 枠の太さ]。強調の色は、問題の行が無いときの「決定」だけ
+    const ST = quiet => ({
+      A: quiet ? [C.soft, C.white, C.soft, 1] : [C.emph, C.white, C.emph, 1],
+      R: [C.bar, C.ink, C.bar, 1],
+      C: [C.white, quiet ? C.soft : C.ink, quiet ? C.faint : C.ink, 1.25],
+      I: [null, C.soft, null, 0],
+    });
+    const pill = (cx, cy, k, quiet) => {
       if (!k) return;
-      const st = ST[k];
-      if (!st) { warn(`RACI の印は R・A・C・I のどれか（${k}）`); return; }
-      s.addShape(SH.OVAL, { x: cx - d0 / 2, y: cy - d0 / 2, w: d0, h: d0, fill: { color: st[0] }, line: { color: st[2], width: st[3] } });
-      T(s, k, { x: cx - d0 / 2, y: cy - d0 / 2, w: d0, h: d0, fontFace: FNUM, fontSize: d0 >= 0.4 ? mfs : FS.body, bold: true, color: st[1], align: "center", valign: "middle", wrap: false });
+      const st = ST(quiet)[k];
+      if (!st) { warn(`役割の分担の印は A・R・C・I のどれか（${k}）`); return; }
+      if (st[0]) rect(s, cx - pw / 2, cy - ph / 2, pw, ph, st[0], st[2] ? { color: st[2], width: st[3] } : null);
+      T(s, WORD[k], { x: cx - pw / 2, y: cy - ph / 2, w: pw, h: ph, fontSize: FS.body, bold: k === "A" || k === "R", color: st[1], align: "center", valign: "middle", wrap: false });
     };
-    if (o.legend !== false) {
-      let lx = M;
-      [["R", "実行する"], ["A", "決める（1人）"], ["C", "相談を受ける"], ["I", "報告を受ける"]].forEach(([k, t]) => {
-        mark(lx + 0.17, y0 - 0.82, k, 0.34);
-        T(s, t, { x: lx + 0.42, y: y0 - 0.99, w: textW(t, FS.body) + 0.1, h: 0.34, fontSize: FS.body, color: C.soft, valign: "middle", wrap: false });
-        lx += 0.42 + textW(t, FS.body) + 0.45;
-      });
-    }
     roles.forEach((r, j) => {
       T(s, r, { x: x0 + j * cw, y: y0 - 0.5, w: cw, h: 0.42, fontSize: FS.body, bold: true, color: C.ink, align: "center", valign: "bottom", wrap: false });
-      if (textW(r, FS.body) > cw - 0.08) warn(`RACI の担当の名前が列の幅に入らない（${r}）。担当を減らすか、名前を縮める`);
+      if (textW(r, FS.body) > cw - 0.08) warn(`役割の分担の担当の名前が列の幅に入らない（${r}）。担当を減らすか、名前を縮める`);
     });
     hline(s, M, y0 - 0.03, BW, { color: C.gray, width: 1 });
     const rowY = [];
     rows.forEach((r, i) => {
       const y = y0 + i * rh, nA = r.marks.filter(k => k === "A").length;
       rowY.push(y);
-      if (r.marks.length !== roles.length) warn(`RACI の「${r.name}」の印の数（${r.marks.length}）が担当の数（${roles.length}）と違う`);
-      if (nA !== 1 && !r.problem) warn(`RACI の「${r.name}」に A が ${nA} つある。A は1つの作業に1人。問題として見せるなら problem を付ける`);
+      if (r.marks.length !== roles.length) warn(`役割の分担の「${r.name}」の印の数（${r.marks.length}）が担当の数（${roles.length}）と違う`);
+      if (nA !== 1 && !r.problem) warn(`役割の分担の「${r.name}」に決定（A）が ${nA} つある。決定は1つの作業に1人。問題として見せるなら problem を付ける`);
       if (i) hline(s, M, y, BW, { color: C.line, width: 0.75 });
+      const quiet = hasProblem && !r.problem;
       T(s, r.name, { x: M + 0.12, y, w: lw - 0.2, h: rh, fontSize: lfs, bold: true, color: r.problem ? C.accent : C.ink, valign: "middle", wrap: false });
-      r.marks.forEach((k, j) => mark(colX(j), y + rh / 2, k, dd));
+      r.marks.forEach((k, j) => pill(colX(j), y + rh / 2, k, quiet));
       if (r.problem) {
-        rect(s, M - 0.05, y + 0.04, BW + 0.1, rh - 0.08, null, { color: C.accent, width: 2 });
-        const nt = r.note || (nA === 0 ? "A がいない" : `A が${nA}人`);
+        rect(s, M - 0.05, y + 0.03, BW + 0.1, rh - 0.06, null, { color: C.accent, width: 2 });
+        const nt = noteOf(r);
         T(s, nt, { x: M + 0.12 + textW(r.name, lfs) + 0.22, y, w: textW(nt, FS.body) + 0.1, h: rh, fontSize: FS.body, bold: true, color: C.accent, valign: "middle", wrap: false });
       }
     });
-    if (rows.filter(r => r.problem).length > 1) warn("RACI の problem の行が2つ以上ある。見る所は1つにする");
+    if (rows.filter(r => r.problem).length > 1) warn("役割の分担の problem の行が2つ以上ある。見る所は1つにする");
     return { rowY, rh, colX, x0 };
   };
 
@@ -2688,7 +2615,8 @@ function createDeck(pres, opts = {}) {
       const kindOf = r => r.cells.every(c => c == null || numLike(c)) ? "数値" : r.cells.some(isMark) ? "評価の印" : "語";
       const kinds = [...new Set(o.rows.map(kindOf))];
       if (kinds.length > 1) warn(`表の行ごとに、中身の種類が違う（${kinds.join("・")}）。1つの表には同じ種類の値だけを入れる`);
-      if (o.judge) warn("表に「判断」の行がある。文字の行なので、結論はリードか、表の横（o.note）に書く"); }
+      if (o.judge) warn("表に「判断」の行がある。文字の行なので、結論はリードに書く");
+      if (o.note) warn("表の横に注記（o.note）がある。結論の言い直しは置かず、リードに書く"); }
     // 決め手のセル（focus）の文字の大きさ：数値は 20pt、短い語（全角12字まで）は本文＋3pt、長い文は本文のまま
     const focusFsOf = c => !(c && typeof c === "object" && c.focus) ? fs : numLike(c) ? 22 : em(textOf(c)) <= 12 ? fs + 3 : fs;
     // 行の高さ：中身の行数から決める（1行 0.44、ハーベイボール＋根拠 0.48、2行 0.66 前後）。空きが出ても引き伸ばすのは 0.62 まで
@@ -2785,7 +2713,7 @@ function createDeck(pres, opts = {}) {
     }
     const bottom = y - rg;
     addFig({ x: x0, y: headY, w: right - x0, h: bottom - headY }); // 表の外枠は、最後の行の下端まで（字の位置だけで測らない）
-    // 読み取った結論（o.note: { head, body? }）：表の右に、枠なしの文字で置く（列はその幅を残して広げる）
+    // 表の右の注記（o.note: { head, body? }）：古い資料のために残す。呼ぶと上で警告する（結論の言い直しは置かない。2026-12-03）
     if (o.note) {
       const nx = right + 0.4, nw = x0 + wAll - nx;
       const noteW = Math.max(...String(o.note.head).split("\n").map(l => textW(l, FS.block))); // 改行した結論は、いちばん長い行で見る
@@ -2805,7 +2733,7 @@ function createDeck(pres, opts = {}) {
   // ---- 構造の図 ----
   // 9つの部品は、どれも「薄い塗りの箱と白い溝、強調は1種類、赤は問題と視線誘導だけ」を既定にする。戻り値は echo の keep と前面の messageBox / callout から指す座標
   // 矢じりつきの線：(x1, y1) から (x2, y2) へ引き、終わりの側に矢じり。向きは flipH / flipV で表す（負の幅を作らない。pptx-notes）
-  const arrowSeg = (s, x1, y1, x2, y2, line, head = true) => s.addShape(SH.LINE, { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.max(Math.abs(x2 - x1), 0.001), h: Math.max(Math.abs(y2 - y1), 0.001), flipH: x2 < x1, flipV: y2 < y1, line: head ? { ...line, endArrowType: "triangle" } : line });
+  const arrowSeg = (s, x1, y1, x2, y2, line = { color: C.ink, width: 1 }, head = true) => s.addShape(SH.LINE, { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.max(Math.abs(x2 - x1), 0.001), h: Math.max(Math.abs(y2 - y1), 0.001), flipH: x2 < x1, flipV: y2 < y1, line: head ? { ...line, endArrowType: "triangle" } : line });
   // 鉤の折れ線：点を順に結び、最後の区間の先だけに矢じり（線は直線と鉤線だけ。4.13）
   const polyArrow = (s, pts, line, head = true) => { for (let i = 1; i < pts.length; i++) arrowSeg(s, pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1], line, head && i === pts.length - 1); };
   // 戻りの赤い矢印：(fx, fy) から下の通り道 cy へ下り、横へ戻って (tx, ty) へ上がる。線の中ほどに白地の赤字で注記（4.13「繰り返しの矢印」、p33）
@@ -2837,7 +2765,7 @@ function createDeck(pres, opts = {}) {
 
   // 工程の流れ（業務フロー分析）：上に工程の矢羽を左→右に並べ、その下に工程ごとの詳細（担当・所要・入力・作業・出力・システム・課題など）を同じ列幅のブロックの行で積む
   //箱の中に箇条書きを入れて横に並べた形は、本文の下半分が空いた。
-  //         戦略コンサルの業務フロー分析は、工程の列ごとに観点の行を積んで1枚で工程の全体を読ませる（journeyMap と同じ組み方。罫線を使わず塗りブロックと白い溝）。行の高さは文字の量で決め、余りを配って本文の下端まで使い切る
+  //         戦略コンサルの業務フロー分析は、工程の列ごとに観点の行を積んで1枚で工程の全体を読ませる（罫線を使わず塗りブロックと白い溝）。行の高さは文字の量で決め、余りを配って本文の下端まで使い切る
   //   担当ごとの受け渡しが主題なら swimlane（このページの lanes は廃止）
   //   o.steps: [{ name, work?, wait?, time?, problem?, strong? }]
   //     name＝矢羽の工程名（"\n" で改行）。work / wait＝作業と待ちの日数（数値）。所要の行に合計と待ちの日数、作業（濃紺）と待ち（灰）の積み上げ棒を同じ尺度で描く。time＝合計の表記を変えるとき（"約5日"）
@@ -3321,65 +3249,8 @@ function createDeck(pres, opts = {}) {
     return { col: i => ({ x: colX(i), y: y0, w: cw, h: y1 - y0 }), item: (gi, ii) => items[gi][ii], legendY };
   };
 
-  // 決裁の依頼：会議で決めてほしい事項を1枚に並べ、番号・決める内容・選択肢や条件・根拠のページ・決めた後の流れを、左から1行で読ませる
-  //   頷くだけで済むように、選択肢には推奨を1つずつ決めて示す（濃い塗り＋ink 枠＋「推奨」。同じ意味の強調が行ごとに並ぶのは可）。詳しい根拠は書かず、ページ（P.n）で示す
-  //   o.items: [{ head, body?, options?: [{ text, rec? }], cond?, basis?, refKeys?: [ページの名前], when?, after? }]
-  //     cond＝条件の1行（選択肢の下）、basis＝根拠の名前（「試行の結果」）、refKeys＝根拠のページ（mark / base の key。P.n は最後に自動で入る）、when＝決めた後の最初の時期、after＝その後の流れ
-  //   o.heads（列見出し。既定 ["決めていただくこと", "選択肢・条件", "根拠", "決めた後"]）, o.colW（4列の幅。既定 [3.3, 4.4, 1.6, 残り]）
-  //   o.y0（行の上端 2.65）, o.rowGap（行の間 0.14）, o.rowH（省くと本文の下端までを等分。最大 1.3）
-  //   戻り値: { rowY, rowH, colX, colW }
-  const decisionPage = (s, o) => {
-    warn("決裁の依頼（decisionPage）は、文のマス目。決裁のページは、根拠の図（計画・費用）を echo で背面に敷き、前面の messageBox で「決めていただくこと」を1つ言い、決める額を focusValue で大きく書く（references/components.md「決裁のページ」）");
-    const items = o.items, n = items.length, heads = o.heads || ["決めていただくこと", "選択肢・条件", "根拠", "決めた後"];
-    const nd = 0.36, x0 = M + nd + 0.2, wAll = W - M - x0, g = GAP.dense, rg = o.rowGap ?? 0.14;
-    const cw0 = o.colW || [3.3, 4.4, 1.6]; const colW = cw0.length === 4 ? cw0 : [...cw0, wAll - cw0.reduce((a, b) => a + b, 0) - g * 3];
-    const colX = colW.map((_, i) => x0 + colW.slice(0, i).reduce((a, b) => a + b, 0) + g * i);
-    const y0 = o.y0 ?? 2.65, rowH = o.rowH ?? Math.min(1.3, (BOTTOM - y0 - rg * (n - 1)) / n), pad = PAD.x;
-    heads.forEach((h, j) => T(s, h, { x: colX[j], y: y0 - 0.38, w: colW[j], h: 0.3, fontSize: FS.block, bold: true, color: C.gray, valign: "bottom", wrap: false }));
-    const rowY = [];
-    items.forEach((it, i) => {
-      const y = y0 + i * (rowH + rg); rowY.push(y);
-      numDot(s, i + 1, M, y + rowH / 2 - nd / 2, nd);
-      colW.forEach((w, j) => rect(s, colX[j], y, w, rowH, TINT));
-      // 決める内容
-      const w0 = colW[0] - 2 * pad, ro = { headFs: FS.lead };
-      T(s, boxRuns(it.head, it.body, ro), { x: colX[0] + pad, y, w: w0, h: rowH, valign: "middle", lineSpacingMultiple: 1.2 });
-      checkBox(it.head, it.body, w0, rowH, ro, "決裁の依頼の「決めていただくこと」");
-      // 選択肢：白い札を横に並べ、推奨の1つだけ濃い塗り＋ink 枠＋「推奨」。条件はその下に1行
-      const ops = it.options || [], x1 = colX[1] + pad, w1 = colW[1] - 2 * pad, condH = it.cond ? 0.3 : 0;
-      if (ops.filter(p => p.rec).length > 1) warn(`決裁の依頼：推奨（rec）が2つある（${it.head}）`);
-      if (ops.length) {
-        const og = 0.1, ow = (w1 - og * (ops.length - 1)) / ops.length, oh = Math.min(0.62, rowH - 0.24 - condH), oy = y + (rowH - oh - condH) / 2;
-        ops.forEach((p, k) => {
-          const ox = x1 + k * (ow + og);
-          rect(s, ox, oy, ow, oh, p.rec ? TINT_STRONG : C.white, p.rec ? { color: C.emph, width: 1.5 } : null);
-          const runs = p.rec ? [{ text: "推奨", options: { fontSize: FS.note, bold: true, color: C.ink, breakLine: true } }, { text: p.text, options: { fontSize: FS.block, bold: true, color: C.ink } }] : [{ text: p.text, options: { fontSize: FS.block, color: C.soft } }];
-          T(s, runs, { x: ox + 0.1, y: oy, w: ow - 0.2, h: oh, align: "center", valign: "middle", lineSpacingMultiple: 1.1 });
-          checkWrap(p.text, FS.block, ow - 0.2);
-          if (lineCount(p.text, FS.block, ow - 0.2) * lineH(FS.block, 1.1) + (p.rec ? 0.2 : 0) > oh) warn(`決裁の依頼の選択肢があふれる（${p.text}）`);
-        });
-        if (it.cond) { T(s, it.cond, { x: x1, y: oy + oh + 0.04, w: w1, h: condH, fontSize: FS.body, color: C.soft, valign: "middle", wrap: false }); if (textW(it.cond, FS.body) > w1) warn(`決裁の依頼の条件が1行に収まらない（${it.cond}）`); }
-      } else if (it.cond) { T(s, it.cond, { x: x1, y, w: w1, h: rowH, fontSize: FS.body, color: C.soft, valign: "middle" }); checkWrap(it.cond, FS.body, w1); }
-      // 根拠：名前と P.n（ページ番号は全ページを作った後に入れる）
-      const x2 = colX[2] + pad, w2 = colW[2] - 2 * pad;
-      later(() => {
-        const runs = [];
-        if (it.basis) runs.push({ text: it.basis, options: { fontSize: FS.body, color: C.soft, breakLine: !!(it.refKeys && it.refKeys.length) } });
-        if (it.refKeys && it.refKeys.length) runs.push({ text: it.refKeys.map(k => `P.${PAGE[k] ?? "?"}`).join("・"), options: { fontSize: FS.block, bold: true, color: C.ink } });
-        if (runs.length) T(s, runs, { x: x2, y, w: w2, h: rowH, valign: "middle", lineSpacingMultiple: 1.25 });
-      });
-      if (it.basis) checkWrap(it.basis, FS.body, w2);
-      // 決めた後：最初の時期（bold）＋その後の流れ
-      const x3 = colX[3] + pad, w3 = colW[3] - 2 * pad;
-      if (it.when) {
-        T(s, boxRuns(it.when, it.after, { headFs: FS.block }), { x: x3, y, w: w3, h: rowH, valign: "middle", lineSpacingMultiple: 1.2 });
-        checkBox(it.when, it.after, w3, rowH, { headFs: FS.block }, "決裁の依頼の「決めた後」");
-      } else if (it.after) { T(s, it.after, { x: x3, y, w: w3, h: rowH, fontSize: FS.body, color: C.soft, valign: "middle", lineSpacingMultiple: 1.2 }); checkWrap(it.after, FS.body, w3); }
-    });
-    const bottom = y0 + n * rowH + (n - 1) * rg;
-    if (bottom > BOTTOM + 0.05) warn(`決裁の依頼の下端 ${bottom.toFixed(2)} が本文の下端を超える（事項を減らすか2枚に分ける）`);
-    return { rowY, rowH, colX, colW };
-  };
+  // 決裁の依頼（文のマス目の一覧）は、2026-12-03 に部品から削除した
+  const decisionPage = () => { throw new Error("decisionPage は削除した（2026-12-03）。1ページで決めてもらうのは1件。内訳の図（hBars か compareTable）と次の一歩を主役にし、決める額を focusValue で大きく書く"); };
 
   // 折れ線で囲んだ面（custGeom）：pts はスライドの座標 [[x, y], ...]。外接の矩形を図形の枠にし、点はその中の相対位置で渡す
   //   根拠: 循環図のドーナツの区画（先端が矢じり・後ろが切り欠き）と、切り欠きの深さを変えた矢羽は、既製の図形（blockArc・chevron）では形を決められないため
@@ -3799,13 +3670,17 @@ function createDeck(pres, opts = {}) {
 
   // matrix2x2 のポジショニングマップ（引数は matrix2x2 の説明）
   const mxMap = (s, o, Q) => {
-    const x0 = o.x ?? M, top = o.y ?? BODY, right = x0 + (o.w ?? (W - M - x0)), bottom = o.bottom ?? BOTTOM;
+    const x0 = o.x ?? M, top = o.y ?? BODY - 0.12, right = x0 + (o.w ?? (W - M - x0)), bottom = o.bottom ?? BOTTOM + 0.18;
     const side = o.side || null, sw = side ? (o.sideW ?? 3.3) : 0, sg = side ? 0.4 : 0;
-    const lab = 0.36, px0 = x0, px1 = right - sw - sg, py0 = top + lab, py1 = bottom - lab, pw = px1 - px0, ph = py1 - py0;
+    // 地（マップ）は本文の領域いっぱいに取る（2026-12-03）。縦軸の言葉は地の中の上下の端に置き、地の高さを削らない
+    const lab = 0.46, px0 = x0, px1 = right - sw - sg, py0 = top, py1 = bottom, pw = px1 - px0, ph = py1 - py0;
     const X = v => px0 + v * pw, Yv = v => py0 + (1 - v) * ph, cxm = X(0.5), cym = Yv(0.5);
     const pts = o.points || [], tgt = o.target, hasSelf = pts.some(p => p.self);
     if (hasSelf && tgt !== undefined) warn("2軸の図：自社の点と狙う象限の両方を強調している。強調は1ページ1種類にする");
     const quad = i => ({ x: i % 2 ? cxm : px0, y: i >= 2 ? cym : py0, w: pw / 2, h: ph / 2 });
+    // 象限の中身の範囲：上下の端の帯（縦軸の言葉、円の大きさの意味）を除く。象限の名前を置き、続きのページで残す範囲（戻り値の quad）にする
+    const stripT = o.yAxis && o.yAxis.high ? lab : 0, stripB = (o.yAxis && o.yAxis.low) || (o.size && o.size.label && !o.size.ref) ? lab : 0;
+    const quadIn = i => { const q = quad(i); return i >= 2 ? { ...q, h: q.h - stripB } : { ...q, y: q.y + stripT, h: q.h - stripT }; };
     // 地と狙う象限
     rect(s, px0, py0, pw, ph, TINT);
     if (tgt !== undefined) { const q = quad(tgt); rect(s, q.x, q.y, q.w, q.h, TINT_STRONG, { color: C.emph, width: 2 }); }
@@ -3825,18 +3700,18 @@ function createDeck(pres, opts = {}) {
     // 軸：中央で交わる灰の両矢印。両端の意味は bold ink、高い側に軸の名前を soft で添える
     const axl = { color: C.gray, width: 1.25, beginArrowType: "triangle", endArrowType: "triangle" };
     s.addShape(SH.LINE, { x: px0 + 0.02, y: cym, w: pw - 0.04, h: 0, line: axl });
-    s.addShape(SH.LINE, { x: cxm, y: py0 + 0.02, w: 0, h: ph - 0.04, line: axl });
+    s.addShape(SH.LINE, { x: cxm, y: py0 + (o.yAxis && o.yAxis.high ? lab : 0.02), w: 0, h: ph - (o.yAxis && o.yAxis.high ? lab : 0.02) - (o.yAxis && o.yAxis.low ? lab : 0.02), line: axl });
     const XA = o.xAxis || {}, YA = o.yAxis || {};
     const endRuns = (word, name) => [{ text: word || "", options: { bold: true, color: C.ink, fontSize: FS.block } }, ...(name ? [{ text: `（${String(name).replace(/\n/g, "")}）`, options: { color: C.soft, fontSize: FS.body } }] : [])];
     const endW = (word, name) => textW(word || "", FS.block) + (name ? textW(`（${String(name).replace(/\n/g, "")}）`, FS.body) : 0) + 0.06;
     if (XA.low) { const w = endW(XA.low); T(s, endRuns(XA.low), { x: px0 + 0.12, y: cym + 0.07, w, h: 0.28, valign: "middle", wrap: false }); obst.push([px0 + 0.12, cym + 0.07, w, 0.28]); }
     if (XA.high) { const w = endW(XA.high, XA.name); T(s, endRuns(XA.high, XA.name), { x: px1 - 0.12 - w, y: cym + 0.07, w, h: 0.28, align: "right", valign: "middle", wrap: false }); obst.push([px1 - 0.12 - w, cym + 0.07, w, 0.28]); }
-    if (YA.high) { const w = endW(YA.high, YA.name); T(s, endRuns(YA.high, YA.name), { x: cxm - w / 2, y: top, w, h: lab - 0.06, align: "center", valign: "bottom", wrap: false }); if (w > pw) warn(`2軸の図：縦軸の上の言葉が長い（${YA.high}）`); }
-    if (YA.low) { const w = endW(YA.low); T(s, endRuns(YA.low), { x: cxm - w / 2, y: py1 + 0.06, w, h: lab - 0.06, align: "center", valign: "top", wrap: false }); }
+    if (YA.high) { const w = endW(YA.high, YA.name); T(s, endRuns(YA.high, YA.name), { x: cxm - w / 2, y: py0 + 0.06, w, h: lab - 0.1, align: "center", valign: "middle", wrap: false }); obst.push([cxm - w / 2, py0 + 0.06, w, lab - 0.1]); if (w > pw) warn(`2軸の図：縦軸の上の言葉が長い（${YA.high}）`); }
+    if (YA.low) { const w = endW(YA.low); T(s, endRuns(YA.low), { x: cxm - w / 2, y: py1 - lab + 0.04, w, h: lab - 0.1, align: "center", valign: "middle", wrap: false }); obst.push([cxm - w / 2, py1 - lab + 0.04, w, lab - 0.1]); }
     // 象限の名前：外側の角。狙う象限だけ ink、他は gray（見出しなので gray でよい）
     Q.forEach((q, i) => {
       if (!q || !q.name) return;
-      const r = quad(i), rt = i % 2 === 1, low = i >= 2, on = i === tgt, w = r.w * 0.46;
+      const r = quadIn(i), rt = i % 2 === 1, low = i >= 2, on = i === tgt, w = r.w * 0.46;
       const runs = [{ text: q.name, options: { fontSize: FS.block, bold: true, color: on ? C.ink : C.gray, breakLine: !!q.body } }];
       if (q.body) runs.push({ text: q.body, options: { fontSize: FS.body, color: C.soft } });
       const hh = lineH(FS.block, 1.15) + (q.body ? lineCount(q.body, FS.body, w) * lineH(FS.body, 1.15) : 0) + 0.04;
@@ -3846,7 +3721,13 @@ function createDeck(pres, opts = {}) {
       obst.push([rt ? bx + w - nw : bx, by, nw, hh]);
     });
     // バブルの大きさ：面積を量に比例（直径 ∝ √量）
-    const sz = o.size || null, vmax = sz ? (sz.max ?? Math.max(...pts.map(p => p.size || 0), 1)) : 1, dMax = o.dMax ?? 0.95;
+    const sz = o.size || null, vmax = sz ? (sz.max ?? Math.max(...pts.map(p => p.size || 0), 1)) : 1, dMax = o.dMax ?? 1.25;
+    // 円の大きさの意味は、地の左下の角に書く（地の外に見出しの行を作らない）。左下の象限の名前があれば、その上
+    if (sz && sz.label && !sz.ref) {
+      const w = textW(sz.label, FS.body) + 0.1, ly = py1 - 0.4; // 左下の象限の名前は、この1行の上（quadIn の下端）
+      T(s, sz.label, { x: px0 + 0.14, y: ly, w, h: 0.32, fontSize: FS.body, color: C.soft, valign: "middle", wrap: false });
+      obst.push([px0 + 0.14, ly, w, 0.32]);
+    }
     const dOf = v => Math.max(0.2, dMax * Math.sqrt(Math.max(v, 0) / vmax));
     const D = pts.map(p => sz && p.size != null ? Math.max(p.self ? 0.26 : 0.2, dOf(p.size)) : p.self ? 0.42 : 0.34);
     const P = pts.map(p => [X(p.x), Yv(p.y)]);
@@ -3906,7 +3787,7 @@ function createDeck(pres, opts = {}) {
       placed.push([lx, ly, w, h]);
     });
     // 右の列：バブルの凡例と読み取りのブロック
-    if (side || sz) {
+    if (side || (sz && sz.ref)) {
       const sx = px1 + sg; let sy = top;
       if (sz && sz.ref) {
         const refs = sz.ref, ds = refs.map(dOf), gx = 0.18, maxD = Math.max(...ds);
@@ -3933,7 +3814,7 @@ function createDeck(pres, opts = {}) {
         });
       }
     }
-    return { px: X, py: Yv, pt: i => P[i], d: i => D[i], quad };
+    return { px: X, py: Yv, pt: i => P[i], d: i => D[i], quad: quadIn };
   };
 
   // matrix2x2 の2×2（象限に名前・方針・項目。引数は matrix2x2 の説明）
@@ -4179,7 +4060,7 @@ function createDeck(pres, opts = {}) {
         const [t, b] = seg[i][j], col = sr.color || (sr.main ? C.emph : C.bar);
         if (b - t < 0.002) return;
         rect(s, bx(i), t, bw, b - t, col, chLine(C.white, 0.75));
-        if (o.inner !== false && b - t >= 0.3 && textW(pct ? pf(sr.values[i] / tot(i)) : fmt(sr.values[i]), minFig()) <= bw - 0.04) T(s, pct ? pf(sr.values[i] / tot(i)) : fmt(sr.values[i]), { x: bx(i), y: t, w: bw, h: b - t, fontSize: areaFs(pct ? pf(sr.values[i] / tot(i)) : fmt(sr.values[i]), bw, b - t, 1, minFig()), bold: !!sr.main, color: isDark(col) ? C.white : C.ink, align: "center", valign: "middle", wrap: false });
+        if (o.inner !== false && b - t >= 0.3 && textW(pct ? pf(sr.values[i] / tot(i)) : fmt(sr.values[i]), minFig()) <= bw - 0.04) T(s, pct ? pf(sr.values[i] / tot(i)) : fmt(sr.values[i]), { x: bx(i), y: t, w: bw, h: b - t, fontSize: areaFs(pct ? pf(sr.values[i] / tot(i)) : fmt(sr.values[i]), bw, b - t, 1, minFig()), bold: !!sr.main, color: textOn(col), align: "center", valign: "middle", wrap: false });
       });
       if (!pct && o.total !== false) T(s, fmt(tot(i)), { x: bx(i) - 0.3, y: seg[i][ser.length - 1][0] - 0.32, w: bw + 0.6, h: 0.28, fontSize: FS.block, bold: true, color: C.ink, align: "center", valign: "bottom", wrap: false });
       T(s, c, { x: x0 + i * slot, y: base + 0.1, w: slot, h: 0.3, fontSize: FS.body, color: C.soft, align: "center", wrap: false });
@@ -4207,7 +4088,7 @@ function createDeck(pres, opts = {}) {
       ser.forEach((sr, j) => {
         const w = r.values[j] / t * (x1 - x0), col = sr.color || (sr.main ? C.emph : C.bar);
         if (w > 0.002) rect(s, x, y, w, bh, col, chLine(C.white, 0.75));
-        if (w >= textW(pf(r.values[j] / t), minFig()) + 0.06) T(s, pf(r.values[j] / t), { x, y, w, h: bh, fontSize: areaFs(pf(r.values[j] / t), w, bh, 1, minFig()), bold: !!sr.main, color: isDark(col) ? C.white : C.ink, align: "center", valign: "middle", wrap: false });
+        if (w >= textW(pf(r.values[j] / t), minFig()) + 0.06) T(s, pf(r.values[j] / t), { x, y, w, h: bh, fontSize: areaFs(pf(r.values[j] / t), w, bh, 1, minFig()), bold: !!sr.main, color: textOn(col), align: "center", valign: "middle", wrap: false });
         if (i === 0) heads[j] = { x, w };
         x += w;
       });
@@ -4241,7 +4122,7 @@ function createDeck(pres, opts = {}) {
       pl.forEach((p, j) => {
         const h = c.values[j] / t * (base - top), fill = p.color || (p.main ? C.emph : C.bar);
         if (h > 0.002) rect(s, x, y - h, w, h, fill, chLine(C.white, 0.75));
-        if (w >= textW(pf(c.values[j] / t), minFig()) + 0.08 && h >= 0.3) T(s, pf(c.values[j] / t), { x, y: y - h, w, h, fontSize: areaFs(pf(c.values[j] / t), w, h, 1, minFig()), bold: !!p.main, color: isDark(fill) ? C.white : C.ink, align: "center", valign: "middle", wrap: false });
+        if (w >= textW(pf(c.values[j] / t), minFig()) + 0.08 && h >= 0.3) T(s, pf(c.values[j] / t), { x, y: y - h, w, h, fontSize: areaFs(pf(c.values[j] / t), w, h, 1, minFig()), bold: !!p.main, color: textOn(fill), align: "center", valign: "middle", wrap: false });
         col.seg.push([y - h, y]); y -= h;
       });
       if (o.share) T(s, pf(c.size / total), { x: x - 0.1, y: top - 0.3, w: w + 0.2, h: 0.26, fontSize: FS.body, color: C.soft, align: "center", valign: "bottom", wrap: false });
@@ -4280,7 +4161,7 @@ function createDeck(pres, opts = {}) {
       const it = c.it, fill = it.strong ? C.emph : (it.color || C.bar), cx = c.x + gap / 2, cy = c.y + gap / 2, cw = c.w - gap, chh = c.h - gap;
       rect(s, cx, cy, cw, chh, fill);
       map[it.name] = { x: cx, y: cy, w: cw, h: chh };
-      const tc = isDark(fill) ? C.white : C.ink, vline = `${fmt(it.value)}　${pf(it.value / total)}`, nameFs = areaFs(`${it.name}\n${vline}`, cw, Math.min(chh, 1.6), 2, it.strong ? FS.head : FS.body);
+      const tc = textOn(fill), vline = `${fmt(it.value)}　${pf(it.value / total)}`, nameFs = areaFs(`${it.name}\n${vline}`, cw, Math.min(chh, 1.6), 2, it.strong ? FS.head : FS.body);
       const fits = textW(it.name, nameFs) <= cw - 0.2 && chh >= 0.62;
       if (fits) T(s, [{ text: it.name, options: { bold: true, fontSize: nameFs, breakLine: true } }, { text: vline, options: { fontSize: nameFs, bold: !!it.strong } }],
         { x: cx + 0.1, y: cy + 0.08, w: cw - 0.2, h: chh - 0.16, color: tc, valign: "top", lineSpacingMultiple: 1.15 });
@@ -4366,7 +4247,7 @@ function createDeck(pres, opts = {}) {
       T(s, r.label, { x: M, y, w: lw - 0.12, h: bh, fontSize: st ? FS.block : FS.body, bold: st, color: st || pb ? C.ink : C.soft, align: "right", valign: "middle", wrap: false });
       const edges = [0, ...(r.bands || []), max];
       // 段階の帯：不足の域が一番濃い。少ないほど良い指標（inverse）は右端が不足の域
-      const z = edges.length - 1, pal0 = z === 1 ? [TINT] : z === 2 ? ["DADDE1", TINT] : ["DADDE1", BA_BG.before, TINT], pal = r.inverse ? pal0.slice().reverse() : pal0;
+      const z = edges.length - 1, pal0 = z === 1 ? [TINT] : z === 2 ? [NEUTRAL, TINT] : [NEUTRAL, BA_BG.before, TINT], pal = r.inverse ? pal0.slice().reverse() : pal0;
       edges.slice(0, -1).forEach((e, b) => rect(s, x0 + e * k, y, (edges[b + 1] - e) * k, bh, pal[Math.min(b, pal.length - 1)]));
       rect(s, x0, y + bh * 0.3, r.value * k, bh * 0.4, st ? C.ink : C.gray);
       s.addShape(SH.LINE, { x: x0 + r.target * k, y: y + bh * 0.1, w: 0, h: bh * 0.8, line: chLine(C.emph, 2.25) });
@@ -4509,6 +4390,7 @@ function createDeck(pres, opts = {}) {
   };
 
   // 散布図・バブル（図形）：2つの量の関係（成長率×シェア、費用×効果）。点に名前を直接書く。主役の点だけ濃紺、他は灰。size を渡すとバブル（面積が量に比例）
+  //   主役の点があるときは、その名前のほかの文字（名前・目盛り・軸・象限・基準）を 14pt にする
   //   軸は L 字の線と、最小・中ほど・最大の目盛りの値だけ（目盛り線は引かない）。平均などの基準は refX / refY の破線で、象限の名前は quads で角に
   //   ネイティブの散布図は点ごとに名前を書けず（凡例か番号になる）、主役の1点だけの色も変えられないので使わない
   //   o.points: [{ name, x, y, size?, strong?, label?（false で名前を省く） }], o.xName, o.yName（軸の名前と単位）, o.xFmt, o.yFmt
@@ -4520,20 +4402,23 @@ function createDeck(pres, opts = {}) {
     const P = o.points, ar = o.area || { x: M + 0.95, y: 2.95, w: BW - 1.6, h: 3.3 }, xf = o.xFmt || (v => fmtNum(v)), yf = o.yFmt || (v => fmtNum(v));
     const xMin = o.xMin ?? 0, yMin = o.yMin ?? 0, xMax = o.xMax ?? chNice(Math.max(...P.map(p => p.x)) * 1.05), yMax = o.yMax ?? chNice(Math.max(...P.map(p => p.y)) * 1.05);
     const px = v => ar.x + (v - xMin) / (xMax - xMin) * ar.w, py = v => ar.y + ar.h - (v - yMin) / (yMax - yMin) * ar.h, bot = ar.y + ar.h;
+    // 見る所の点（strong）があるときは、その点の名前と値のほかの文字を小さくする（2026-12-03）。見る所が無ければ本文の大きさ
+    const focused = P.some(p => p.strong), sub = focused ? Math.min(SUB_PT, FS.body) : FS.body, subNote = focused ? sub : FS.note, ink = focused ? C.soft : C.gray;
+    const Ts = (s2, t, box) => { const was = smallOK; smallOK = was || focused; T(s2, t, box); smallOK = was; };
     const nt = o.ticks ?? 3, bubble = P.some(p => p.size != null), smax = Math.max(...P.map(p => p.size || 0)), maxD = o.maxD ?? 0.95;
     // 軸（L 字）と目盛りの値
     s.addShape(SH.LINE, { x: ar.x, y: ar.y - 0.1, w: 0, h: ar.h + 0.1, line: chLine(C.gray, 0.75) });
     hline(s, ar.x, bot, ar.w + 0.1, { color: C.gray });
     for (let k = 0; k < nt; k++) {
       const vx = xMin + (xMax - xMin) * k / (nt - 1), vy = yMin + (yMax - yMin) * k / (nt - 1);
-      T(s, xf(vx), { x: px(vx) - 0.6, y: bot + 0.06, w: 1.2, h: 0.24, fontSize: FS.note, color: C.gray, align: "center", wrap: false });
-      T(s, yf(vy), { x: ar.x - 0.95, y: py(vy) - 0.12, w: 0.85, h: 0.24, fontSize: FS.note, color: C.gray, align: "right", valign: "middle", wrap: false });
+      Ts(s, xf(vx), { x: px(vx) - 0.6, y: bot + 0.06, w: 1.2, h: 0.24, fontSize: subNote, color: ink, align: "center", wrap: false });
+      Ts(s, yf(vy), { x: ar.x - 0.95, y: py(vy) - 0.12, w: 0.85, h: 0.24, fontSize: subNote, color: ink, align: "right", valign: "middle", wrap: false });
     }
-    T(s, o.yName, { x: ar.x - 0.95, y: ar.y - 0.42, w: 6, h: 0.26, fontSize: FS.note, color: C.gray, valign: "bottom", wrap: false });
-    T(s, o.xName, { x: ar.x + ar.w - 6 + 0.1, y: bot + 0.3, w: 6, h: 0.26, fontSize: FS.note, color: C.gray, align: "right", wrap: false });
-    (o.quads || []).forEach((q, k) => { if (!q) return; const right = k === 0 || k === 3, upper = k < 2; T(s, q, { x: right ? ar.x + ar.w - 3.1 : ar.x + 0.12, y: upper ? ar.y - 0.05 : bot - 0.32, w: 3, h: 0.26, fontSize: FS.body, bold: true, color: C.gray, align: right ? "right" : "left", valign: "middle", wrap: false }); });
-    if (o.refX) { refLine(s, { x: px(o.refX.value), y0: ar.y, y1: bot, kind: "avg" }); T(s, o.refX.label, { x: px(o.refX.value) + 0.06, y: ar.y - 0.05, w: 2.6, h: 0.26, fontSize: FS.note, color: C.gray, valign: "middle", wrap: false }); }
-    if (o.refY) { refLine(s, { y: py(o.refY.value), x0: ar.x, x1: ar.x + ar.w, kind: "avg" }); T(s, o.refY.label, { x: ar.x + ar.w - 2.6, y: py(o.refY.value) - 0.27, w: 2.6, h: 0.25, fontSize: FS.note, color: C.gray, align: "right", valign: "bottom", wrap: false }); }
+    Ts(s, o.yName, { x: ar.x - 0.95, y: ar.y - 0.42, w: 6, h: 0.26, fontSize: subNote, color: ink, valign: "bottom", wrap: false });
+    Ts(s, o.xName, { x: ar.x + ar.w - 6 + 0.1, y: bot + 0.3, w: 6, h: 0.26, fontSize: subNote, color: ink, align: "right", wrap: false });
+    (o.quads || []).forEach((q, k) => { if (!q) return; const right = k === 0 || k === 3, upper = k < 2; Ts(s, q, { x: right ? ar.x + ar.w - 3.1 : ar.x + 0.12, y: upper ? ar.y - 0.05 : bot - 0.32, w: 3, h: 0.26, fontSize: sub, bold: true, color: ink, align: right ? "right" : "left", valign: "middle", wrap: false }); });
+    if (o.refX) { refLine(s, { x: px(o.refX.value), y0: ar.y, y1: bot, kind: "avg" }); Ts(s, o.refX.label, { x: px(o.refX.value) + 0.06, y: ar.y - 0.05, w: 2.6, h: 0.26, fontSize: subNote, color: ink, valign: "middle", wrap: false }); }
+    if (o.refY) { refLine(s, { y: py(o.refY.value), x0: ar.x, x1: ar.x + ar.w, kind: "avg" }); Ts(s, o.refY.label, { x: ar.x + ar.w - 2.6, y: py(o.refY.value) - 0.27, w: 2.6, h: 0.25, fontSize: subNote, color: ink, align: "right", valign: "bottom", wrap: false }); }
     const dOf = p => (bubble ? Math.max(0.12, maxD * Math.sqrt((p.size || 0) / smax)) : p.strong ? 0.2 : 0.16);
     const order = P.map((_, i) => i).sort((a, b) => (P[a].strong ? 1 : 0) - (P[b].strong ? 1 : 0) || (bubble ? (P[b].size || 0) - (P[a].size || 0) : 0));
     order.forEach(i => { const p = P[i]; chDot(s, px(p.x), py(p.y), dOf(p), p.strong ? C.emph : bubble ? C.bar : C.faint, bubble ? chLine(C.white, 1) : null); });
@@ -4541,22 +4426,24 @@ function createDeck(pres, opts = {}) {
     const boxes = P.map(p => { const d = dOf(p); return { x: px(p.x) - d / 2, y: py(p.y) - d / 2, w: d, h: d }; }), hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
     const placed = [];
     // 基準の線と象限の名前も、点の名前が避ける対象にする
-    if (o.refX) placed.push({ x: px(o.refX.value) + 0.06, y: ar.y - 0.05, w: textW(o.refX.label, FS.note) + 0.1, h: 0.28 });
-    if (o.refY) { const w = textW(o.refY.label, FS.note) + 0.1; placed.push({ x: ar.x + ar.w - w, y: py(o.refY.value) - 0.3, w, h: 0.28 }); }
-    (o.quads || []).forEach((q, k) => { if (!q) return; const w = textW(q, FS.body) + 0.1, right = k === 0 || k === 3; placed.push({ x: right ? ar.x + ar.w - w : ar.x + 0.12, y: k < 2 ? ar.y - 0.05 : bot - 0.32, w, h: 0.28 }); });
+    if (o.refX) placed.push({ x: px(o.refX.value) + 0.06, y: ar.y - 0.05, w: textW(o.refX.label, subNote) + 0.1, h: 0.28 });
+    if (o.refY) { const w = textW(o.refY.label, subNote) + 0.1; placed.push({ x: ar.x + ar.w - w, y: py(o.refY.value) - 0.3, w, h: 0.28 }); }
+    (o.quads || []).forEach((q, k) => { if (!q) return; const w = textW(q, sub) + 0.1, right = k === 0 || k === 3; placed.push({ x: right ? ar.x + ar.w - w : ar.x + 0.12, y: k < 2 ? ar.y - 0.05 : bot - 0.32, w, h: 0.28 }); });
     // 点は円なので、重なりは四角でなく円で見る（大きい円の角の外には名前を置ける）
     const onDot = (q, b) => Math.hypot(Math.max(b.x - (q.x + q.w / 2), 0, q.x + q.w / 2 - b.x - b.w), Math.max(b.y - (q.y + q.h / 2), 0, q.y + q.h / 2 - b.y - b.h)) < q.w / 2;
     order.slice().reverse().forEach(i => {
       const p = P[i]; if (p.label === false) return;
-      const st = !!p.strong, fs = st ? FS.block : FS.body, tw = textW(p.name, fs) + 0.06, th = lineH(fs, 1.0), d = dOf(p), cx = px(p.x), cy = py(p.y); // 名前の箱の高さは文字の大きさから
+      const st = !!p.strong, fs = st ? FS.block : sub, tw = textW(p.name, fs) + 0.06, th = lineH(fs, 1.0), d = dOf(p), cx = px(p.x), cy = py(p.y); // 名前の箱の高さは文字の大きさから
       const cand = [{ x: cx + d / 2 + 0.06, y: cy - th / 2, a: "left" }, { x: cx - d / 2 - 0.06 - tw, y: cy - th / 2, a: "right" }, { x: cx - tw / 2, y: cy - d / 2 - th - 0.02, a: "center" }, { x: cx - tw / 2, y: cy + d / 2 + 0.02, a: "center" }];
       // 4方向に入らなければ、斜め（右上・右下・左上・左下）
       [-1, 1].forEach(v => { const y = cy + v * d * 0.36 - (v < 0 ? th : 0); cand.push({ x: cx + d * 0.36 + 0.03, y, a: "left" }, { x: cx - d * 0.36 - 0.03 - tw, y, a: "right" }); });
       const ok = c => { const b = { x: c.x, y: c.y, w: tw, h: th }; return b.x >= ar.x && b.x + b.w <= ar.x + ar.w + 0.6 && b.y + b.h <= bot + 0.01 && !placed.some(q => hit(q, b)) && !boxes.some((q, k) => k !== i && onDot(q, b)); };
-      const found = cand.find(ok), c = found || cand[0];
+      // 見る所でない名前は、基準の破線に掛からない位置を先に選ぶ（無ければ、線に掛かる位置）。見る所の名前の位置は動かさない（呼ぶ側が、値をその反対側に置く）
+      const refs = [o.refX && { x: px(o.refX.value) - 0.02, y: ar.y, w: 0.04, h: ar.h }, o.refY && { x: ar.x, y: py(o.refY.value) - 0.02, w: ar.w, h: 0.04 }].filter(Boolean);
+      const found = cand.find(c2 => !st && ok(c2) && !refs.some(l => hit(l, { x: c2.x, y: c2.y, w: tw, h: th }))) || cand.find(ok), c = found || cand[0];
       if (!found) warn(`散布図：名前「${p.name}」を置く場所がなく、点や軸に重なる。軸の範囲（xMin・xMax）を広げるか、名前を縮める`);
       placed.push({ x: c.x, y: c.y, w: tw, h: th });
-      T(s, p.name, { x: c.x, y: c.y, w: tw, h: th, fontSize: fs, bold: st, color: st ? C.ink : C.soft, align: c.a, valign: "middle", wrap: false });
+      Ts(s, p.name, { x: c.x, y: c.y, w: tw, h: th, fontSize: fs, bold: st, color: st ? C.ink : C.soft, align: c.a, valign: "middle", wrap: false });
     });
     return { px, py, pt: i => [px(P[i].x), py(P[i].y)] };
   };
@@ -4573,7 +4460,7 @@ function createDeck(pres, opts = {}) {
     const lw = o.labelW ?? Math.max(1.2, ...o.rows.map(t => textW(t, FS.body) + 0.3)), tw = o.total ? Math.max(1.1, textW(o.total.head, FS.note) - 0.1) : 0;
     const x0 = (o.x0 ?? M) + lw, x1 = W - M - tw - (o.total ? 0.15 : 0), y0 = o.y0 ?? 2.95, ch = o.cellH ?? Math.min(0.52, (BOTTOM - y0) / nr), cw = (x1 - x0) / nc;
     const all = o.values.flat(), min = o.min ?? Math.min(...all), max = o.max ?? Math.max(...all);
-    const lo = [0xF4, 0xF6, 0xF9], hi = [0x00, 0x2B, 0x5C];
+    const rgb = h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)), lo = rgb(C.tint), hi = rgb(C.emph);
     const colOf = v => { const t = Math.max(0, Math.min(1, (v - min) / (max - min || 1))); return lo.map((c, k) => Math.round(c + (hi[k] - c) * t).toString(16).padStart(2, "0")).join("").toUpperCase(); };
     const cell = (r, c) => ({ x: x0 + c * cw + g / 2, y: y0 + r * ch + g / 2, w: cw - g, h: ch - g });
     o.cols.forEach((c, j) => T(s, c, { x: x0 + j * cw, y: y0 - 0.32, w: cw, h: 0.26, fontSize: FS.body, color: C.soft, align: "center", valign: "bottom", wrap: false }));
@@ -4586,9 +4473,9 @@ function createDeck(pres, opts = {}) {
         if (fv) {
           // セルに入る大きさ（28pt より下げない）
           const fs = Math.max(28, Math.min(FOCUS_FS, Math.floor((b.w - 0.04) * 72 / em(fmt(v))))), fw = textW(fmt(v), fs);
-          focusValue(s, fmt(v), { x: b.x + b.w / 2 - Math.max(b.w, fw + 0.1) / 2, y: b.y + b.h / 2 - 0.25, w: Math.max(b.w, fw + 0.1), align: "center", fontSize: fs }, { onFill: isDark(f), problem: o.focusProblem });
+          focusValue(s, fmt(v), { x: b.x + b.w / 2 - Math.max(b.w, fw + 0.1) / 2, y: b.y + b.h / 2 - 0.25, w: Math.max(b.w, fw + 0.1), align: "center", fontSize: fs }, { onFill: contrast(C.white, f) > contrast(C.emph, f), problem: o.focusProblem });
           if (fw > b.w) warn(`ヒートマップ：主役の値（${fmt(v)}、${fs}pt で幅 ${fw.toFixed(2)}）がセルの幅 ${b.w.toFixed(2)} より広い（列を減らすか、labelW・total を狭める）`);
-        } else T(s, fmt(v), { ...b, fontSize: FS.body, color: isDark(f) ? C.white : C.ink, align: "center", valign: "middle", wrap: false });
+        } else T(s, fmt(v), { ...b, fontSize: FS.body, color: textOn(f), align: "center", valign: "middle", wrap: false });
       });
       if (o.total) T(s, o.total.value(i), { x: x1 + 0.15, y: y0 + i * ch, w: tw, h: ch, fontSize: FS.body, bold: true, color: C.ink, align: "right", valign: "middle", wrap: false });
     });
@@ -4628,71 +4515,9 @@ function createDeck(pres, opts = {}) {
     return { pt };
   };
 
-  // スモールマルチプル（図形）：同じ形の小さな図を格子に並べ、項目ごとの推移を比べる（地域別・商品別・店舗別）。縦の目盛りは全パネルで共通、各パネルに最初と最後の値
-  //   1枚の折れ線に5本以上の線を重ねると絡むときに使う。主役のパネルだけ濃紺の線と太字の名前、他は灰
-  //   o.panels: [{ name, values, strong? }], o.cats（各パネルの下に最初と最後の区分名）, o.cols（4）, o.kind（"line" | "bar"）, o.max, o.min（共通の目盛り。既定 0〜データの最大）, o.index（true で各パネルの最初の値を100にそろえて描く。大きさの違う項目の伸びを比べるとき。書く値は元の値）, o.fmt
-  //   o.change（パネルの右上に置く変化。p => 文字。既定は最初→最後の増減率）, o.x0, o.y0（2.55）, o.w, o.h（本文の下端まで）, o.gapX（0.45）, o.gapY（0.3）
-  //   戻り値: { panel(i) => { x, y, w, h } }
-  const smallMultiples = (s, o) => {
-    chartPage();
-    const P = o.panels, nc = o.cols ?? 4, nr = Math.ceil(P.length / nc), x0 = o.x0 ?? M, y0 = o.y0 ?? 2.55, w = o.w ?? BW, h = o.h ?? BOTTOM - y0, gx = o.gapX ?? 0.45, gy = o.gapY ?? 0.3;
-    const pv = p => (o.index ? p.values.map(v => v / p.values[0] * 100) : p.values), allV = P.flatMap(pv), lo = Math.min(...allV), hi = Math.max(...allV);
-    const pw = (w - gx * (nc - 1)) / nc, ph = (h - gy * (nr - 1)) / nr, fmt = o.fmt || (v => fmtNum(v));
-    const min = o.min ?? (o.index ? lo - (hi - lo) * 0.14 : 0), max = o.max ?? (o.index ? hi + (hi - lo) * 0.05 : hi * 1.05);
-    const chg = o.change || (p => fmtNum(Math.round((p.values[p.values.length - 1] / p.values[0] - 1) * 100), { plus: true, unit: "%" }));
-    const out = [];
-    P.forEach((p, i) => {
-      const px = x0 + (i % nc) * (pw + gx), py = y0 + Math.floor(i / nc) * (ph + gy), st = !!p.strong, col = st ? C.emph : C.faint, n = p.values.length;
-      out.push({ x: px, y: py, w: pw, h: ph });
-      T(s, p.name, { x: px, y: py, w: pw * 0.62, h: 0.3, fontSize: FS.block, bold: true, color: st ? C.ink : C.soft, valign: "middle", wrap: false });
-      T(s, chg(p), { x: px + pw * 0.5, y: py, w: pw * 0.5, h: 0.3, fontSize: st ? FS.head : FS.block, bold: true, color: st ? C.ink : C.soft, align: "right", valign: "middle", wrap: false });
-      const vt = py + 0.62, vb = py + ph - 0.3, vx0 = px + 0.55, vx1 = px + pw - 0.55, yv = pv(p), yK = k => vb - (yv[k] - min) / (max - min) * (vb - vt);
-      if (o.kind === "bar") {
-        const sl = (vx1 - vx0) / n, bw = sl * 0.64;
-        p.values.forEach((v, k) => rect(s, vx0 + k * sl + (sl - bw) / 2, yK(k), bw, vb - yK(k), st ? C.emph : C.bar));
-      } else {
-        const stp = (vx1 - vx0) / (n - 1);
-        chPath(s, p.values.map((v, k) => [vx0 + k * stp, yK(k)]), { line: chLine(col, st ? FOCUS_LW : 1.25) });
-        [0, n - 1].forEach(k => chDot(s, vx0 + k * stp, yK(k), 0.09, col));
-      }
-      hline(s, px, vb, pw, { color: C.line });
-      const fx = o.kind === "bar" ? vx0 + (vx1 - vx0) / n / 2 : vx0, lx = o.kind === "bar" ? vx1 - (vx1 - vx0) / n / 2 : vx1;
-      T(s, fmt(p.values[0]), { x: px - 0.05, y: yK(0) - 0.13, w: fx - px - 0.02, h: 0.26, fontSize: FS.body, color: C.soft, align: "right", valign: "middle", wrap: false });
-      T(s, fmt(p.values[n - 1]), { x: lx + 0.08, y: yK(n - 1) - 0.13, w: px + pw - lx, h: 0.26, fontSize: FS.body, bold: true, color: st ? C.ink : C.soft, align: "left", valign: "middle", wrap: false });
-      if (o.cats) { T(s, o.cats[0], { x: fx - 0.6, y: vb + 0.04, w: 1.2, h: 0.22, fontSize: FS.note, color: C.gray, align: "center", wrap: false }); T(s, o.cats[o.cats.length - 1], { x: lx - 0.6, y: vb + 0.04, w: 1.2, h: 0.22, fontSize: FS.note, color: C.gray, align: "center", wrap: false }); }
-    });
-    return { panel: i => out[i] };
-  };
-
-  // KPI の数値タイル（図形）：主要な指標を数字で並べる（経営の概況、月次の報告の1枚目）。1枚に名前・値（22pt）・前期との差・小さな推移の線（スパークライン）
-  //   タイルは枠なしの薄い塗り。スパークラインは灰の線で、最後の点だけ濃紺。差が悪い向きのタイルは bad で差の文字を赤に（問題だけ赤）
-  //   o.tiles: [{ label, value, unit?, delta?（文字。例「前年比 +4.2%」）, bad?, sub?（目標・注記の1行）, spark?: [値], strong? }]
-  //   o.cols（既定 4）, o.x0, o.y0（2.6）, o.w, o.h（本文の下端まで）, o.gap（0.15）
-  //   強調: 主役のタイルは strong（濃い塗り＋ink 枠）。bad の赤字と同じページで重ねない
-  //   戻り値: { tile(i) => { x, y, w, h } }
-  const kpiTiles = (s, o) => {
-    warn("KPI のタイル（数値のカードの並び）は使わない。言いたい指標を1つ選び、推移か目標との差の図にする");
-    const ts = o.tiles, nc = o.cols ?? 4, nr = Math.ceil(ts.length / nc), x0 = o.x0 ?? M, y0 = o.y0 ?? 2.6, w = o.w ?? BW, h = o.h ?? BOTTOM - y0, g = o.gap ?? 0.15;
-    if (ts.some(t => t.strong) && ts.some(t => t.bad)) warn("KPI のタイルに strong と bad が混ざる。強調は1ページ1種類にする");
-    const tw = (w - g * (nc - 1)) / nc, th = (h - g * (nr - 1)) / nr, out = [];
-    ts.forEach((t, i) => {
-      const x = x0 + (i % nc) * (tw + g), y = y0 + Math.floor(i / nc) * (th + g), st = !!t.strong, px = 0.2;
-      rect(s, x, y, tw, th, st ? TINT_STRONG : TINT, st ? chLine(C.emph, 2) : null);
-      out.push({ x, y, w: tw, h: th });
-      T(s, t.label, { x: x + px, y: y + 0.16, w: tw - 2 * px, h: 0.3, fontSize: FS.block, bold: true, color: C.ink, valign: "middle", wrap: false });
-      T(s, [{ text: t.value, options: { fontSize: FS_DISPLAY.num + (st ? 4 : 0), bold: true, color: C.ink } }, ...(t.unit ? [{ text: ` ${t.unit}`, options: { fontSize: FS.block, color: C.soft } }] : [])], { x: x + px, y: y + 0.5, w: tw - 2 * px, h: 0.5, valign: "middle", wrap: false });
-      if (t.delta) T(s, t.delta, { x: x + px, y: y + 1.02, w: tw - 2 * px, h: 0.26, fontSize: FS.body, bold: !!t.bad, color: t.bad ? C.accent : C.soft, valign: "middle", wrap: false });
-      if (t.sub) T(s, t.sub, { x: x + px, y: y + 1.28, w: tw - 2 * px, h: 0.26, fontSize: FS.body, color: C.soft, valign: "middle", wrap: false });
-      if (t.spark && th > 1.9) {
-        const sx0 = x + px, sx1 = x + tw - px - 0.1, sb = y + th - 0.18, stp = t.spark.length > 1 ? (sx1 - sx0) / (t.spark.length - 1) : 0;
-        const sTop = Math.max(y + (t.sub ? 1.62 : 1.38), sb - 0.6), smin = Math.min(...t.spark), smax = Math.max(...t.spark), yOf = v => sb - (v - smin) / (smax - smin || 1) * (sb - sTop);
-        chPath(s, t.spark.map((v, k) => [sx0 + k * stp, yOf(v)]), { line: chLine(C.faint, 1.25) });
-        chDot(s, sx1, yOf(t.spark[t.spark.length - 1]), 0.09, C.emph);
-      }
-      [t.delta, t.sub].forEach(tx => { if (tx && textW(tx, FS.body) > tw - 2 * px) warn(`KPI のタイルの文字が入らない（${tx}）`); });
-    });
-    return { tile: i => out[i] };
-  };
+  // スモールマルチプル（小さな図の格子）と KPI の数値タイルは、2026-12-03 に部品から削除した（何を言うページかが分からないため）
+  const smallMultiples = () => { throw new Error("smallMultiples は削除した（2026-12-03）。区分を比べるなら、1つの図（colBars・lineChart の線は3本まで）にして、見る所の区分だけ強調する"); };
+  const kpiTiles = () => { throw new Error("kpiTiles は削除した（2026-12-03）。言いたい指標を1つ選び、推移（lineChart）か目標との差（bulletChart）の図にする"); };
 
   // 左右対称の横棒（人口ピラミッド、図形）：2群（男性と女性、自社と市場）を同じ項目で左右に比べる。項目名は中央の列、群の名前は上、値は棒の外
   //   o.rows: [{ label, left, right, strong? }]（上から並べる順。年齢なら高い年齢を上に）, o.names: [左の名前, 右の名前], o.max, o.fmt
@@ -4913,22 +4738,23 @@ function createDeck(pres, opts = {}) {
   };
 
   // 段階の道（ロードマップ）：横の道に段階の駅を並べ、駅の下に「次へ進む条件」を値で置く。いちばん下に、資金や体制の帯
-  //   段階×観点の表（journeyMap）の代わり。マス目に文を積まず、段階ごとに、名前・時期・絵・条件の値（最大4つ）だけを置く
-  //   o.stages: [{ name, when?, icon?（丸の中の絵。icons/ の名前）, kpis?: [[値, 何の値か, 絵?, { key: true }?], ...]（key は主役の条件：値を大きく書く。資料の持ち帰る値だけ、全体で2つまで。最大4つ。「値　何の値か」が1行で箱の幅に入らないと警告。4段階なら全角10字ほど）, strong? }]（3〜6段階。strong＝見る所の段階を強調の色で塗る。1つだけ）
+  //   段階×観点の表の代わり。マス目に文を積まず、段階は名前・時期・絵。条件の値は重要な段階の下だけに置く（段階ごとに2つまで、全体で3つまで。全部の段階に並べない）
+  //   o.stages: [{ name, when?, icon?（丸の中の絵。icons/ の名前）, kpis?: [[値, 何の値か, 絵?, { key: true }?], ...]（key は主役の条件：値を大きく書く。資料の持ち帰る値だけ、全体で2つまで。「値　何の値か」が1行で箱の幅に入らないと警告。4段階なら全角10字ほど）, strong? }]（3〜6段階。strong＝見る所の段階を強調の色で塗る。1つだけ）
   //   o.bands: [{ from, to, label, strong? }]（下の帯。資金・体制など）, o.y0（BODY）
-  //   戻り値: { col(i) → {x, y, w, h}, X(i), CW, K0, KP, right, bottom }
+  //   戻り値: { col(i) → {x, y, w, h}, X(i), CW, K0, KP, KH, right, bottom }
   const roadmap = (s, o) => {
     const st = o.stages, n = st.length, y0 = o.y0 ?? BODY;
     if (n < 3 || n > 6) warn(`段階の道：段階は3〜6つにする（${n}）`);
     if (st.filter(x => x.strong).length > 1) warn("段階の道：強調（strong）は1つだけにする");
     const CW = Math.min(2.9, (BW - 0.1) / n - 0.08), X0 = M + CW / 2 + 0.05, STEP = (W - 2 * M - CW - 0.1) / (n - 1), X = i => X0 + i * STEP;
-    const WY = y0, NY = y0 + 0.82, R = 0.42, NAME_Y = y0 + 1.36, K0 = y0 + 1.88, KP = 0.47, BH = 0.36;
-    const maxK = Math.max(0, ...st.map(x => (x.kpis || []).length));
+    // 条件を絞った道（段階ごとに2つまで）は、駅と主役の値を大きく組む。3つ以上ある古い資料は、詰めた組み方のまま描く
+    const maxK = Math.max(0, ...st.map(x => (x.kpis || []).length)), lean = maxK <= 2, allK = st.reduce((a, x) => a + (x.kpis || []).length, 0);
+    const WY = y0, NY = y0 + (lean ? 0.91 : 0.82), R = lean ? 0.5 : 0.42, NAME_Y = y0 + (lean ? 1.55 : 1.36), K0 = y0 + (lean ? 2.08 : 1.88), KP = 0.47, BH = lean ? 0.42 : 0.36;
     // 主役の条件（{ key: true }）は、値を大きく書き、何の値かをその下に置く。行が高くなる
-    const KH = 1.0, optOf = it => it.find((v, j) => j >= 2 && v && typeof v === "object") || {};
+    const KH = lean ? 1.2 : 1.0, optOf = it => it.find((v, j) => j >= 2 && v && typeof v === "object") || {};
     const BY = K0 + Math.max(KP, ...st.map(x => (x.kpis || []).reduce((a, it) => a + (optOf(it).key ? KH : KP), 0))) + 0.18;
     if (st.flatMap(x => x.kpis || []).filter(it => optOf(it).key).length > 2) warn("段階の道：主役の条件（key）は2つまで。持ち帰る値に絞る");
-    if (maxK > 4) warn("段階の道：条件は、段階ごとに4つまで");
+    if (maxK > 2 || allK > 3) warn(`段階の道：条件の値が多い（全体で${allK}つ、段階で最大${maxK}つ）。重要な点に絞る：段階ごとに2つまで、全体で3つまで。持ち帰る段階だけに置き、残りの段階は名前と時期にする`);
     const has = nm => !!findIcon(nm);
     segLine(s, X(0), NY, X(n - 1), NY, { color: C.line, width: 4 });
     st.forEach((x, i) => {
@@ -4936,7 +4762,7 @@ function createDeck(pres, opts = {}) {
       if (x.when && textW(x.when, FS.body) > CW) warn(`段階の道：時期の文字が段階の幅に入らない（${x.when}。全角${Math.floor(CW * 72 / FS.body)}字まで）`);
       if (x.when) T(s, x.when, { x: cx - CW / 2, y: WY - 0.04, w: CW, h: 0.34, fontSize: FS.body, bold: true, color: on ? C.emph : C.soft, align: "center", valign: "middle", wrap: false });
       s.addShape(SH.OVAL, { x: cx - R, y: NY - R, w: 2 * R, h: 2 * R, fill: { color: on ? C.emph : C.white }, line: on ? { type: "none" } : { color: C.line, width: 2.25 } });
-      if (x.icon) icon(s, x.icon, cx, NY, 0.46, on ? "w" : undefined);
+      if (x.icon) icon(s, x.icon, cx, NY, lean ? 0.56 : 0.46, on ? "w" : undefined);
       else T(s, String(i + 1), { x: cx - R, y: NY - R, w: 2 * R, h: 2 * R, fontFace: FNUM, fontSize: 18, bold: true, color: on ? C.white : C.gray, align: "center", valign: "middle" });
       if (textW(x.name, FS.block) > CW - 0.04) warn(`段階の道：段階の名前が長い（${x.name}。${FS.block}pt で全角${Math.floor((CW - 0.04) * 72 / FS.block)}字まで）`);
       T(s, x.name, { x: cx - CW / 2, y: NAME_Y, w: CW, h: 0.34, fontSize: FS.block, bold: true, color: on ? C.emph : C.ink, align: "center", valign: "middle", wrap: false });
@@ -4949,8 +4775,9 @@ function createDeck(pres, opts = {}) {
           if (fs < BIG_PT) warn(`段階の道：主役の条件の値「${big}」が箱の幅に入らない。短くする`);
           if (small && textW(small, FS.body) > bw) warn(`段階の道：主役の条件の説明「${small}」が箱の幅に入らない。言葉を縮める`);
           rect(s, cx - CW / 2 + 0.08, y, CW - 0.16, KH - 0.07, TINT);
-          T(s, big, { x: cx - CW / 2 + 0.12, y: y + 0.02, w: bw, h: 0.56, fontSize: Math.max(BIG_PT, fs), bold: true, color: C.emph, align: "center", valign: "middle", wrap: false });
-          if (small) T(s, small, { x: cx - CW / 2 + 0.12, y: y + 0.57, w: bw, h: 0.32, fontSize: FS.body, color: C.soft, align: "center", valign: "middle", wrap: false });
+          const pad = lean ? 0.1 : 0;
+          T(s, big, { x: cx - CW / 2 + 0.12, y: y + 0.02 + pad, w: bw, h: 0.56, fontSize: Math.max(BIG_PT, fs), bold: true, color: C.emph, align: "center", valign: "middle", wrap: false });
+          if (small) T(s, small, { x: cx - CW / 2 + 0.12, y: y + 0.57 + pad, w: bw, h: 0.32, fontSize: FS.body, color: C.soft, align: "center", valign: "middle", wrap: false });
           return;
         }
         // 「値　何の値か」を1行で書く（折り返さない）。今の文字の大きさ（本文 FS.body）で、箱の幅に入るかを測る
@@ -4973,7 +4800,7 @@ function createDeck(pres, opts = {}) {
     //   帯の段階をすべて含む残す所は、echo が spanBands を見て帯まで広げる
     const spanBands = (o.bands || []).filter(b => b.from !== b.to).map(b => ({ x: X(b.from) - CW / 2 + 0.08, y: BY, w: X(b.to) - X(b.from) + CW - 0.16, h: BH }));
     const wide = i => (o.bands || []).some(b => b.from <= i && i <= b.to && b.from !== b.to);
-    return { col: i => ({ x: X(i) - CW / 2, y: WY - 0.04, w: CW, h: (wide(i) ? BY - 0.06 : bottom + 0.06) - (WY - 0.04) }), spanBands, X, CW, K0, KP, right: X(n - 1) + CW / 2, bottom,
+    return { col: i => ({ x: X(i) - CW / 2, y: WY - 0.04, w: CW, h: (wide(i) ? BY - 0.06 : bottom + 0.06) - (WY - 0.04) }), spanBands, X, CW, K0, KP, KH, right: X(n - 1) + CW / 2, bottom,
       // 前面の箱の置き場所：cover(i, j)＝i〜j の段階を丸ごと覆う（j を省くと右の端まで）、below()＝図の下の空き
       cover: (i, j = n - 1) => coverRect(X(i) - CW / 2, WY - 0.04, X(j) + CW / 2, bottom), below: () => belowRect(bottom) };
   };
@@ -5103,7 +4930,7 @@ function createDeck(pres, opts = {}) {
     // 骨格
     base, cover, chapter, divider, agenda, agendaPage, source, bullets, points, summary, concept,
     // 表・比較
-    blockTable, compareTable, raciTable: formGuard("raciTable", raciTable), metricBars, roadmap: formGuard("roadmap", roadmap), harvey, journeyMap: formGuard("journeyMap", journeyMap),
+    blockTable, compareTable, raciTable: formGuard("raciTable", raciTable), metricBars, roadmap: formGuard("roadmap", roadmap), harvey, journeyMap,
     // 因果
     logicTree: formGuard("logicTree", logicTree), kpiTree: formGuard("kpiTree", kpiTree),
     // 時系列

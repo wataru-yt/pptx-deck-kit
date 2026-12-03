@@ -778,10 +778,15 @@ def build_master(deck, picked, outdir, rel_from, render_script, drop=()):
             page["boxes"][name] = d
 
         if kind == "content":
-            if info["dark"] or info["busy"] > 0.06:
-                why = "地が濃いか色が強い（%s）" % info["base"] if info["dark"] else "図を置く所に絵や模様がある（約 %d%%）" % round(info["busy"] * 100)
-                notes.append("  本文は%s。部品の図は薄い無地が前提なので、本文のページの背景は使わない（表紙・章扉は使う）。別のレイアウトを使うなら --content <名前>" % why)
+            # 白い文字が明暗比 7 以上で読める地は「濃い地」。色の組を濃い地用にして、背景はそのまま使う
+            very_dark = 1.05 / (lum(tuple(int(info["base"][i:i + 2], 16) for i in (0, 2, 4))) + 0.05) >= 7
+            if (info["dark"] and not very_dark) or info["busy"] > 0.06:
+                why = "図を置く所に絵や模様がある（約 %d%%）" % round(info["busy"] * 100) if info["busy"] > 0.06 else "地が中間の濃さか色が強く（%s）、濃い字も白い字も読みにくい" % info["base"]
+                notes.append("  本文は%s。部品の図は無地が前提なので、本文のページの背景は使わない（表紙・章扉は使う）。別のレイアウトを使うなら --content <名前>" % why)
                 continue
+            if very_dark:
+                extra["darkContent"] = info["base"]
+                notes.append("  本文は濃い地（%s）。色の組を濃い地用に作る" % info["base"])
             if titles:
                 t = titles[0]
                 size = min(32, max(20, t.get("size", 26)))

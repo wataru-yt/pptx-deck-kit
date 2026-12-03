@@ -157,6 +157,14 @@ def main():
     else:
         print("claude が無いので、プラグインの検査は飛ばした")
 
+    sys.path.insert(0, str(REPO / "scripts"))
+    from build_samples import MANIFEST, fingerprint
+    if MANIFEST.exists() and f"- 中身の指紋: {fingerprint()}\n" in MANIFEST.read_text(encoding="utf-8"):
+        print("= 見本と紹介画像: 今の中身から作り直してある")
+    else:
+        broken.append("見本の作り直し")
+        print('× 見本と紹介画像を作り直していない。公開の前に: python3 scripts/build_samples.py --model "<直しに使った AI のモデル>"')
+
     manifest = PLUGIN / ".claude-plugin/plugin.json"
     old_version = json.loads(git("show", f"{args.base}:{manifest}"))["version"]
     new_version = json.loads((REPO / manifest).read_text(encoding="utf-8"))["version"]
