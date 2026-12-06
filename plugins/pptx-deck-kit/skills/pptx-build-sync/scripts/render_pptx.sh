@@ -42,52 +42,104 @@ set -e
   TMPNAME="render-$$-$BASE.pptx"
   cp "$IN" "$WORK/$TMPNAME"
   rm -f "$WORK/render-$$-$BASE.pdf"
+  WPDF="$WORK/render-$$-$BASE.pdf"
+  # PowerPoint は Mac に1つで、書き出しは1つずつしか進まない。この手順どうしは、ロックで順番を待つ（持ち主が死んでいれば取り直す）
+  LOCK="$WORK/.render.lock"
+  for _ in {1..300}; do
+    if mkdir "$LOCK" 2>/dev/null; then echo $$ > "$LOCK/pid"; break; fi
+    OWNER=$(cat "$LOCK/pid" 2>/dev/null || true)
+    if [ -n "$OWNER" ] && ! kill -0 "$OWNER" 2>/dev/null; then rm -rf "$LOCK"; continue; fi
+    sleep 2
+  done
+  [ -d "$LOCK" ] && [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ] || { echo "[render] ほかの書き出しが 10 分終わらない" >&2; exit 1; }
+  trap 'rm -rf "$LOCK"' EXIT
+  # AppleScript の変数名は PowerPoint の用語（saved・opened など）と重ならないよう、v を付ける
+  # （saved は文書の「保存済みか」の属性と重なり「missing valueのタイプをbooleanに変換できません」になる）
   osascript <<OSA
+with timeout of 900 seconds
 tell application "Microsoft PowerPoint"
 	-- 開くのも、やり直す（コピーした直後に -9074 で失敗することがある）
-	set opened to false
+	set vOpened to false
 	repeat 15 times
 		try
-			open POSIX file "$WORK/$TMPNAME"
-			set opened to true
+			with timeout of 60 seconds
+				open POSIX file "$WORK/$TMPNAME"
+			end timeout
+			set vOpened to true
 			exit repeat
-		on error
+		on error vMsg number vNum
+			-- -1712：応えないまま時間切れ。開くときに窓（修復など）が出て止まっている。やり直すと窓が重なるので、ここで止める
+			if vNum is -1712 then error "PowerPoint が開く途中で 60 秒応えない。「コンテンツに問題が見つかりました」などの窓が出ていないかを見る（窓を閉じてから、もう一度書き出す）"
 			delay 2
 		end try
 	end repeat
-	if not opened then error "PowerPoint で開けない（-9074 が続く）。PowerPoint を開いて、サインイン（サブスクリプション）の表示やダイアログが無いかを確かめる"
-	set found to false
+	if not vOpened then error "PowerPoint で開けない（-9074 が続く）。PowerPoint を開いて、サインイン（サブスクリプション）の表示やダイアログが無いかを確かめる"
+	set vFound to false
 	repeat 30 times
 		repeat with i from 1 to (count of presentations)
 			if (name of presentation i) is "$TMPNAME" then
-				set found to true
+				set vFound to true
 				exit repeat
 			end if
 		end repeat
-		if found then exit repeat
+		if vFound then exit repeat
 		delay 1
 	end repeat
-	if not found then error "開いた文書が見つからない: $TMPNAME"
-	set pr to presentation "$TMPNAME"
+	if not vFound then error "開いた文書が見つからない: $TMPNAME"
+	set vPr to presentation "$TMPNAME"
 	-- 開いた直後は読み込みが終わっておらず、保存が -9074 で失敗することがある。少し待って、やり直す
-	set saved to false
+	-- save … as save as PDF は書き出しを始めるとすぐ戻る（書き出しは裏で進む）。閉じるのは、PDF ができてから（下の待ち）
+	set vStarted to false
 	repeat 15 times
 		try
-			save pr in POSIX file "$WORK/render-$$-$BASE.pdf" as save as PDF
-			set saved to true
+			with timeout of 300 seconds
+				save vPr in POSIX file "$WPDF" as save as PDF
+			end timeout
+			set vStarted to true
 			exit repeat
-		on error
+		on error vMsg number vNum
+			-- 時間切れは、書き出しの途中で窓が出て止まっている。閉じると固まるので、閉じずに止める
+			if vNum is -1712 then error "PowerPoint の書き出しが 300 秒応えない。「コンテンツに問題が見つかりました」などの窓が出ていないかを見る。資料（$TMPNAME）は開いたまま残した"
 			delay 2
 		end try
 	end repeat
-	if not saved then
-		close pr saving no
+	if not vStarted then
+		close vPr saving no
 		error "PDF に書き出せない（保存が失敗し続ける）。PowerPoint がサインインしていない・サブスクリプションが切れていると、保存できない（読み取り専用になる）"
 	end if
-	close pr saving no
 end tell
+end timeout
 OSA
-  mv -f "$WORK/render-$$-$BASE.pdf" "$PDF"
+  # PDF ができて、大きさが 3 秒続けて変わらず、末尾に %%EOF が付くまで待つ（上限 RENDER_TIMEOUT 秒、既定 600）。書き出しの途中で閉じると
+  # 「PDF としてエクスポート」の窓が残って固まり、次の資料が開けなくなる（-9074）
+  LIMIT=${RENDER_TIMEOUT:-600}
+  LAST=-1; SAME=0; WAITED=0
+  while (( WAITED < LIMIT )); do
+    SIZE=$(stat -f%z "$WPDF" 2>/dev/null || echo -1)
+    if (( SIZE > 0 )) && (( SIZE == LAST )); then SAME=$((SAME+1)); else SAME=0; fi
+    if (( SAME >= 3 )) && tail -c 64 "$WPDF" | LC_ALL=C grep -a -q '%%EOF'; then break; fi
+    (( SAME >= 10 )) && break  # %%EOF の無い PDF でも、10 秒変わらなければ書き終わったとみなす
+    LAST=$SIZE; sleep 1; WAITED=$((WAITED+1))
+  done
+  if (( WAITED >= LIMIT )); then
+    # 閉じない：書き出しが止まったまま閉じると PowerPoint が固まる。窓を見て、利用者に閉じてもらう
+    echo "[render] PowerPoint の書き出しが ${LIMIT} 秒で終わらない。PowerPoint に「コンテンツに問題が見つかりました」などの窓が出ていないかを見る。資料（$TMPNAME）は開いたまま残した。窓を閉じてから、資料を閉じる" >&2
+    rm -f "$WPDF"
+    exit 1
+  fi
+  osascript <<OSA
+with timeout of 120 seconds
+tell application "Microsoft PowerPoint"
+	repeat with i from 1 to (count of presentations)
+		if (name of presentation i) is "$TMPNAME" then
+			close presentation i saving no
+			exit repeat
+		end if
+	end repeat
+end tell
+end timeout
+OSA
+  mv -f "$WPDF" "$PDF"
   rm -f "$WORK/$TMPNAME"
 ) || true
 # 成否は PDF ができたかで決める（( … ) || … の中では set -e が効かず、途中の失敗を拾えないため）

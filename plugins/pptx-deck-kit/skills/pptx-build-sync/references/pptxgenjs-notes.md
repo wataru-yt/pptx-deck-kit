@@ -8,6 +8,7 @@ pptxgenjs 4.0.1 で確認した内容。
 - 文字を座標どおりに置くには、`margin: 0`・`valign: "top"`・`isTextBox: true` を既定にする。折り返しなしは `wrap: false`。段落は文字列中の `\n` で分かれ、`lineSpacingMultiple: 1.2` が行間120%になる。
 - 図形に文字を入れる（丸に「！」など）は `slide.addText("！", { shape: pres.shapes.OVAL, x, y, w, h, fill, line, align: "center", valign: "middle", margin: 0 })`。
 - `rectRadius` は `ROUNDED_RECTANGLE` だけに付ける。`ROUND_2_SAME_RECTANGLE` などに付けると `<a:gd name="adj">` が書かれ、PowerPoint で開くと修復ダイアログが出る（書き出しの AppleScript もエラー -9074 で止まる）。
+- `addText` に区切りの配列を渡すとき、**空の区切り（`{ text: "" }`、`breakLine` なし）を入れない**。pptxgenjs はそこに段落の設定 `<a:pPr>` をもう1つ書き、1段落に `<a:pPr>` が2つ続く壊れた XML になる。PowerPoint（Mac）は、そのページを読み込んだときに修復ダイアログを出す。開いて最初のページを見るだけでは出ず、PDF の書き出しがそのページで止まる。値を出さない区切りは、配列から外す（`deck-parts.js` の `T` は落としてから書く）。確かめ方：`unzip -p <pptx> 'ppt/slides/*.xml' | grep -c '</a:pPr><a:pPr'` が 0
 - 2点を結ぶ線は `LINE` の `x,y,w,h` で表す。右上がりは `flipV: true`。縦線は `w: 0`。矢印は `line.beginArrowType` / `endArrowType: "triangle"`。
 - 表のセル余白 `margin` と `rowH`・`colW` はインチ。`margin` は `[上, 右, 下, 左]`。罫線はセルの `border: [上, 右, 下, 左]` に `{ type: "none" }` か `{ type: "solid", pt, color }`。表の外枠の高さは PowerPoint が開いたときに再計算されるので、比較では無視する。
 - オプションのオブジェクトは pptxgenjs が書き換える。使い回さず、呼び出しごとに新しく作る。

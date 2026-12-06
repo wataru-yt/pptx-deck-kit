@@ -697,7 +697,10 @@ function createDeck(pres, opts = {}) {
     const r = runs.find(x => x.fs != null && x.fs < minFig() && x.t.trim());
     if (r && !SMALL_SEEN.has(page)) { SMALL_SEEN.add(page); warn(`図の中に ${r.fs}pt の文字がある（「${r.t.replace(/\n/g, "").slice(0, 14)}」）。図の中の文字は 18pt 以上（密な図だけ 16pt）。入らないなら言葉を縮めるか、項目を減らす`); }
   };
-  const T = (s, text, o) => (noteBrands(text), checkFaint(text, o), checkSmall(text, o), noteBig(text, o), s.addText(unGrayText(text), { fontFace: F, color: C.ink, margin: 0, isTextBox: true, valign: "top", ...o, ...(o && o.color ? { color: unGray(o.color) } : {}) }));
+  // 空の文字の区切り（{ text: "" }、改行の指定なし）は落とす。pptxgenjs は、そこに段落の設定（<a:pPr>）をもう1つ書き、1段落に <a:pPr> が2つの壊れた XML になる。
+  //   PowerPoint（Mac）は、そのページを読み込んだときに「コンテンツに問題が見つかりました」を出し、PDF の書き出しがそこで止まる（2026-12-06。折れ線の右端のラベルで、主役の値を点の上に描くとき値の区切りが空だった）
+  const dropEmptyRuns = text => { if (!Array.isArray(text)) return text; const r = text.filter(x => !(x && x.text === "" && !(x.options && x.options.breakLine))); return r.length ? r : ""; };
+  const T = (s, text, o) => (noteBrands(text), checkFaint(text, o), checkSmall(text, o), noteBig(text, o), s.addText(unGrayText(dropEmptyRuns(text)), { fontFace: F, color: C.ink, margin: 0, isTextBox: true, valign: "top", ...o, ...(o && o.color ? { color: unGray(o.color) } : {}) }));
   // 細線 0.75pt line 色（5.5）。罫線はこれだけ
   const hline = (s, x, y, w, o = {}) => s.addShape(SH.LINE, { x, y, w, h: 0, line: { color: C.line, width: 0.75, ...o } });
   // 2点を結ぶ線（右上がり・右下がりを flipV で表す。負の幅を作らない：9章「負の幅の線でファイル破損」）
