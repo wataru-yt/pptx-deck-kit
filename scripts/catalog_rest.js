@@ -15,19 +15,17 @@ d.agenda([{ no: "1", head: "本編", items: [{ no: "1", title: "骨格の部品"
 let s = page("箇条書きと小部品");
 d.mark("a");
 d.bullets(s, [{ head: "小見出し", items: ["1つ目の項目の文", "2つ目の項目の文"] }, "見出しの無い項目"], { w: 6 });
-d.arrowR(s, 7, 2.5); d.numDot(s, 1, 8, 2.5); d.redDot(s, 2, 9, 2.65); d.person(s, 10, 2.4); d.harvey(s, 11, 2.65, 3, 0.4); d.PT(s, "r", 11.6, 2.58, 0.18, 0.24);
+d.arrowR(s, 7, 2.5); d.numDot(s, 1, 8, 2.5); d.redDot(s, 2, 9, 2.65); d.person(s, 10, 2.4); ["◎", "○", "△", "×"].forEach((m, i) => d.evalMark(s, 10.6 + i * 0.5, 2.65, m, 0.3)); d.PT(s, "r", 12.8, 2.53, 0.18, 0.24);
 d.arrowSeg(s, 7, 4.3, 9, 4.3); d.polyArrow(s, [[9.4, 4.3], [10.4, 4.3], [10.4, 4.9]]);
 d.source(s, "出典：社内の調査（2026年）");
 
-s = page("要点と根拠", "要点は3つ、それぞれに根拠を1文。");
+s = page("要点", "要点は3つ。説明の行は付けない。");
 d.mark("b");
-d.points(s, [{ head: "待ちが長いのは確認の工程", body: "4工程のうち確認だけが約5日。" }, { head: "原因は週2回のまとめ処理", body: "届いた申請が次の処理日まで止まる。" }, { head: "当日の確認に切り替える", body: "担当を1人増やせば回る。" }]);
-
-s = page("要約", "試行で確認の待ちが約1日に短縮。全社展開の費用480万円の承認を依頼。");
-d.summary(s, { decision: { label: "決めていただくこと", text: "全社展開の費用", value: "480万円", ask: "の承認" }, reasons: [{ head: "試行で確認の待ちが短縮", value: "約1日" }, { head: "全社展開で使う部署が増加", value: "12部署" }, { head: "窓口の担当は1人の増員で対応", value: "1人" }] });
+d.points(s, [{ head: "待ちが長いのは確認の工程で、約5日" }, { head: "原因は週2回のまとめ処理" }, { head: "当日の確認に切り替える" }]);
 
 s = page("主体と矢印");
-d.bizModel(s, { cols: 3, rows: 2, nodes: [{ id: "a", col: 0, row: 0, name: "利用者", icon: "pic-people" }, { id: "b", col: 1, row: 0, name: "当社", strong: true }, { id: "c", col: 2, row: 0, name: "取引先" }, { id: "d", col: 1, row: 1, name: "決済会社" }], flows: [{ from: "a", to: "b", label: "利用料", kind: "money", strong: true }, { from: "b", to: "c", label: "発注", kind: "goods" }, { from: "d", to: "b", label: "入金の情報", kind: "info" }] });
+d.mark("c");
+d.bizModel(s, { cols: 3, rows: 2, nodes: [{ id: "a", col: 0, row: 0, name: "利用者", icon: "pic-people" }, { id: "b", col: 1, row: 0, name: "当社", strong: true }, { id: "c", col: 2, row: 0, name: "取引先" }, { id: "d", col: 1, row: 1, name: "決済会社" }], flows: [{ from: "a", to: "b", label: "利用料", kind: "money", strong: true }, { from: "b", to: "c", label: "発注", kind: "goods" }, { from: "d", to: "b", label: "入金の情報", kind: "info" }, { from: "d", to: "c", label: "代金の支払い", kind: "money" }] }); // 決済会社 → 取引先 は、下から右へ進んで上に上がる鉤線（斜めにしない）
 
 // 下に敷く図（重ねる部品の見本は、本文の幅いっぱいのグラフの上で見せる）
 const YEARS = ["2023年度", "2024年度", "2025年度", "2026年度"];
@@ -37,10 +35,6 @@ s = page("根拠のページ番号", "売上は4年で86億円から120億円へ
 d.mark("c2");
 under(s, { y0: 2.95 });
 d.ref(s, "b", { x: 0.6, y: 2.45, w: 1.7, prefix: "根拠 " });
-
-s = page("付箋のボード");
-d.mark("c");
-d.stickyBoard(s, { y0: 2.3, bands: [{ key: "k", name: "課題", color: "FFE89A", rows: 2 }, { key: "i", name: "案", color: "BFE3FF", rows: 2 }], items: ["待ちが長い", "差し戻し", "手で転記", "書式が違う", "照合が手作業", "承認が遅い"].map((t, i) => ({ band: i < 4 ? "k" : "i", group: i % 2 ? "申請" : "確認", text: t, pick: i === 0 ? 1 : undefined })) });
 
 s = page("日程と吹き出し");
 const tl = d.timeline("2026.04", "2026.09", { x0: 3, x1: 12.6 });

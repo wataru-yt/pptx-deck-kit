@@ -45,15 +45,15 @@ THEME_PAGES = [1, 5, 7]  # sample-showcase のページ
 PARTS = [
     ("骨格", [("cover", "表紙"), ("agendaPage", "アジェンダ"), ("agenda", "目次"), ("chapter", "章扉"), ("divider", "区切りのページ"),
              ("base", "本文のページ（タイトルとリード）"), ("source", "出典の1行")]),
-    ("文章と結論", [("concept", "コンセプト（価値を一目で）"), ("summary", "要約（結論と根拠）"), ("points", "要点と根拠"), ("bullets", "箇条書き"),
+    ("文章と結論", [("concept", "コンセプト（価値を一目で）"), ("points", "要点"), ("bullets", "箇条書き"),
                   ("focusValue", "見る所の大きな値"), ("figHead", "図の見出し")]),
-    ("表と比較", [("compareTable", "比較の表"), ("metricBars", "指標ごとの棒"), ("raciTable", "役割の分担（RACI）"), ("harvey", "評価の丸"),
+    ("表と比較", [("compareTable", "比較の表"), ("metricBars", "指標ごとの棒"), ("raciTable", "役割の分担（RACI）"), ("evalMark", "評価の記号（◎○△×）"),
                 ("heatmap", "ヒートマップ")]),
     ("計画と時系列", [("roadmap", "段階の道"), ("projectGantt", "プロジェクトのガント"), ("timeline", "時間の軸"), ("drawGantt", "経緯のガント"),
                     ("eventTimeline", "時期の点")]),
     ("流れと構造", [("processFlow", "工程の流れ"), ("swimlane", "スイムレーン"), ("cycleDiagram", "循環"), ("funnel", "ファネル"),
                   ("logicTree", "ロジックツリー"), ("kpiTree", "指標の分解"), ("orgChart", "体制図"), ("bizModel", "主体と矢印"),
-                  ("archDiagram", "仕組みの構成図"), ("matrix2x2", "2軸の位置づけ"), ("stateMap", "状態のマップ"), ("stickyBoard", "付箋のボード")]),
+                  ("archDiagram", "仕組みの構成図"), ("matrix2x2", "2軸の位置づけ"), ("stateMap", "状態のマップ")]),
     ("重ねる", [("series", "同じ図の続きのページ"), ("echo", "同じ図を後ろに敷く"), ("overlay", "図を薄くする"), ("messageBox", "前面の箱"),
               ("frontCard", "前面の札（2つ目の図）"), ("callout", "吹き出し")]),
     ("グラフ：比較と内訳", [("colBars", "縦棒"), ("hBars", "横棒"), ("barChart", "PowerPoint のグラフの棒"), ("stackBars", "積み上げ棒"),
@@ -67,7 +67,7 @@ PARTS = [
               ("polyArrow", "折れ線の矢印"), ("numDot", "番号の丸"), ("redDot", "赤の番号丸"), ("ref", "根拠のページ番号")]),
 ]
 # 一覧に入れないもの（色・寸法の定数、下ごしらえの関数、削除した部品）
-NOT_PARTS = set("smallMultiples kpiTiles blockTable journeyMap decisionPage C TINT TINT_STRONG BA_BG CAT CAT_ALT STICKY FS FS_DISPLAY GAP PAD W H M BW BODY BOTTOM FH Y F FHEAD FNUM LEAD_FS theme PAGE "
+NOT_PARTS = set("smallMultiples kpiTiles blockTable journeyMap decisionPage summary stickyBoard harvey C TINT TINT_STRONG BA_BG CAT CAT_ALT FS FS_DISPLAY GAP PAD W H M BW BODY BOTTOM FH Y F FHEAD FNUM LEAD_FS theme PAGE "
                 "setChapter mark later T hline segLine rect link leadBreak textW lineCount FOCUS_FS FOCUS_LW iconPath fmtNum finalize page dumbbell".split())
 
 

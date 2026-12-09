@@ -65,8 +65,6 @@ let NEUTRAL = "DADDE1";
 const CAT = ["AFC6A6", "E5C47F", "D3A39C", "DADDE1", "002B5C"];
 // 別系統の区分（費目など。面積棒 p38 の値）
 const CAT_ALT = ["5B8DB8", "6BAA8C", "E0A030", "9A86C2"];
-// 付箋（4.7）
-const STICKY = { yellow: "FFF1A6", pink: "FFD9E2", blue: "CFE6FF", text: "1D2433", off: "6B7280" };
 
 // 文字の段（5.2）。本文に使うのはこの6段だけ。太さは bold と regular の2段
 // 小さい文字の段は、2026-11-24 に上げた（本文 10.5・注 9.5 → 12 → 案B の 16）。映して見せる資料で読める大きさ
@@ -383,6 +381,7 @@ const fitBox = (p, maxW, maxH) => { const sz = imageSize(p); if (!sz || !sz.w ||
 //   opts.cover    表紙 { style: "auto"|"simple"|"full", logo, logoPos: "top-left"|"top-right"|"center", affil }
 //   opts.pageNumber false でページ番号を出さない　opts.confidential 「社外秘」などの表記（全ページの右下）
 //   opts.themeFiles false で、プロジェクトと個人の theme.json を読まない（環境変数 PPTX_DECK_THEME_FILES=0 でも同じ）
+//   opts.purpose  資料の目的：読み手が読後にできること（文字列）　opts.questions 読み手の問い（文字列の配列）。各ページの base の o.answers に、そのページが答える問いを写す
 function createDeck(pres, opts = {}) {
   pres.layout = "LAYOUT_WIDE"; // 13.333 x 7.5（16:9 固定。4:3 には対応しない）
   if (opts.title) pres.title = opts.title;
@@ -633,6 +632,14 @@ function createDeck(pres, opts = {}) {
   const FOCUS = [];      // ページごとの「見る所」の宣言。点検で、画像を見て最初に目が行った所と引き比べる
   const BRANDS_ON = {};  // ページ → 図の中に名前が出た外部の製品・会社
   const ICONS_ON = {};   // ページ → 置いたアイコン
+  // 2026-12-09 の決まりの記録（カードの横並び・分担・題と見出し・効果の比較・目的語の無い流れ・読み手の問い）
+  //   PART：いま描いている部品の名前（build.js から呼んだ部品の、いちばん外側。null なら資料の作り手が直接描いている）
+  //   PARTS_ON：ページ → 使った部品の名前。SHAPES：ページ → 矩形 { x, y, w, h, part, text? }。TEXTS：ページ → 文字の箱 { x, y, w, h, t, fs, bold, part }
+  let PART = null;
+  const PARTS_ON = {}, SHAPES = {}, TEXTS = {};
+  const FOCUS_UNNAMED = {}; // 見る所の語がリードに無いページ（最後にまとめて知らせる。コンセプトのページは除く）
+  const NOEMPH = new Set(); // 強調を描かないと宣言したページ（base の focus: { none: "理由" }）
+  const PURPOSE = opts.purpose, QUESTIONS = opts.questions;
   // 外部の製品・会社の名前（アイコンのファイル名 → 名前の形）。opts.brands で足す・替える。false で点検しない
   const BRAND = opts.brands === false ? {} : { slack: /Slack/, excel: /Excel/, powerpoint: /PowerPoint/, teams: /Teams/, notion: /Notion/, claude: /Claude/, openai: /ChatGPT|Codex|OpenAI/, gemini: /Gemini/, grok: /Grok/, cursor: /Cursor/, github: /GitHub/, zoom: /Zoom/, salesforce: /Salesforce/, hubspot: /HubSpot/, jira: /Jira/, aws: /AWS/, dropbox: /Dropbox/, zapier: /Zapier/, ...(opts.brands || {}) };
   let wordHook = null; // 図の中の文の言い回しの点検（WORDY の定義の後で入れる）
@@ -690,7 +697,7 @@ function createDeck(pres, opts = {}) {
   const SUB_PT = 14; // 見る所の点がある散布図で、ほかの文字の大きさ
   let denseFig = false;
   const minFig = () => Math.min(denseFig ? 16 : 18, FS.body);
-  const SMALL_SEEN = new Set(); let smallOK = false, inChrome = false; // inChrome：題・リード・ナビなど、図ではない文字を描く間。smallOK：付箋のボード（ブレストの量を優先する例外）を描く間だけ点検しない
+  const SMALL_SEEN = new Set(); let smallOK = false, inChrome = false; // inChrome：題・リード・ナビなど、図ではない文字を描く間。smallOK：小さな文字を許す間だけ点検しない（散布図の見る所の点のほかの名前）
   const checkSmall = (text, o) => {
     if (inFooter || inChrome || smallOK || !page || !o) return;
     const runs = Array.isArray(text) ? text.map(r => ({ t: (r && r.text) || "", fs: (r && r.options && r.options.fontSize) || o.fontSize })) : [{ t: String(text), fs: o.fontSize }];
@@ -814,6 +821,8 @@ function createDeck(pres, opts = {}) {
   };
 
   // 標準ページ：タイトル・リード・フッター（2.1）。lead は結論（1ページ1メッセージ、2行・70字まで）。o.key＝ページの名前、o.nav:false でミニ目次を外す
+  //   o.focus＝見る所（持ち帰る1つ。「」の中の語はリードで名指しする）。同格の一覧でどれも強調しないなら { none: "同格の一覧（理由）" }
+  //   o.answers＝そのページが答える読み手の問い（createDeck の questions の文。文字列か配列）　o.evidence＝効果・違いを比べるページの、実例の出どころ（同じ入力に対する実際の出力）
   // リードの言い回しの点検：冗長な文を、短く言い切る文に直す
   //   熟語で縮められる言い回し（[見つける形, 直し方]）。opts.wordy で足す・替える。false で点検しない
   const WORDY = opts.wordy === false ? [] : [
@@ -960,6 +969,67 @@ function createDeck(pres, opts = {}) {
       return ![part, ...words].some(w => hay.includes(w.toLowerCase()));
     });
   };
+  // 効果・違いの比較を言う言葉（2026-12-09）。この言葉が題かリードにあれば、実例の出どころ（o.evidence）を求める
+  const EFFECT_WORDS = /(手順|出力|使い方|結果|成果物|回答|答え|仕上がり|作業|働き方|進め方)の違い|導入(の)?効果|導入前後|導入の前後|導入前と導入後|使う前と(使った)?後|使用前後|効果の比較|比べた効果|(?<![A-Za-z])(Before|After)(?![A-Za-z])|ビフォー|アフター|ありとなし|なしとあり|あり・なし|なし・あり|有無の比較|有無で比べ/i;
+  // 動詞で終わる工程名（2026-12-09）。数の「つ」「多く」などは当てない（NOT_VERB）
+  const VERB_STEP = { test: t => /[るすくぐむぶつうぬ]$/.test(t) && !NOT_VERB.test(t) };
+  const VERB_STEP_SEEN = new Set();
+  // 分担を言う言葉（2026-12-09）。この言葉が題かリードにあれば、swimlane か raciTable で描く
+  const SHARE_WORDS = /分担|役割|担当|受け渡し/;
+  // 矩形と文字の箱を、ページごとに控える（カードの横並びと、題と並んだ見出しの点検に使う）。題・リード・フッター・ナビ・出典・前面の箱・薄い覆いは除く
+  const RECT_TYPES = new Set([SH.RECTANGLE, SH.ROUNDED_RECTANGLE, "rect", "roundRect"]);
+  const runsOf = (text, o) => (Array.isArray(text) ? text.map(r => ({ t: String((r && r.text) ?? ""), fs: (r && r.options && r.options.fontSize) ?? o.fontSize, bold: !!((r && r.options && r.options.bold) ?? o.bold) })) : [{ t: String(text ?? ""), fs: o.fontSize, bold: !!o.bold }]);
+  const ARROW_TYPES = new Set([SH.RIGHT_ARROW, SH.LEFT_ARROW, SH.CHEVRON, SH.PENTAGON, SH.ISOSCELES_TRIANGLE, "rightArrow", "leftArrow", "chevron", "homePlate", "triangle"].filter(Boolean));
+  const ARROWS = {};
+  const isBox = b => b && [b.x, b.y, b.w, b.h].every(v => typeof v === "number" && Number.isFinite(v));
+  const visible = o => (o.fill && o.fill.type !== "none" && (o.fill.transparency ?? 0) < 90) || (o.line && o.line.type !== "none" && (o.line.width ?? 0.75) > 0 && o.line.color);
+  const recordShapes = (s, pg) => {
+    const skip = () => page !== pg || inChrome || inFooter || inDim || inBox || inSource;
+    const addShape = s.addShape.bind(s), addText = s.addText.bind(s);
+    s.addShape = (type, o = {}) => {
+      if (!skip() && RECT_TYPES.has(type) && isBox(o) && visible(o)) (SHAPES[pg] ??= []).push({ x: o.x, y: o.y, w: o.w, h: o.h, part: PART });
+      // 矢印（右向きの矢印・矢羽・矢じりのある線）：矢印でつないだ箱の並びは、流れとして数えない
+      else if (!skip() && isBox(o) && (ARROW_TYPES.has(type) || (type === SH.LINE && o.line && (o.line.endArrowType || o.line.beginArrowType)))) (ARROWS[pg] ??= []).push({ x: o.x, y: o.y, w: o.w, h: o.h });
+      return addShape(type, o);
+    };
+    s.addText = (text, o = {}) => {
+      if (!skip() && isBox(o)) {
+        const runs = runsOf(text, o), t = runs.map(r => r.t).join("").replace(/\s/g, "");
+        if (t) {
+          const lead0 = runs.find(r => r.t.trim()) || runs[0];
+          (TEXTS[pg] ??= []).push({ x: o.x, y: o.y, w: o.w, h: o.h, t, fs: lead0.fs ?? 18, bold: runs.filter(r => r.t.trim()).every(r => r.bold), part: PART });
+        }
+        // 塗りか枠のある文字の箱（addText の shape・fill）は、文字を持つ矩形として数える
+        const shaped = o.shape ? RECT_TYPES.has(o.shape) : true;
+        if (shaped && visible(o)) (SHAPES[pg] ??= []).push({ x: o.x, y: o.y, w: o.w, h: o.h, part: PART, text: !!t });
+      }
+      return addText(text, o);
+    };
+  };
+  // カードの横並び（2026-12-09）：上端がそろい（差 0.05 以内）、幅と高さが互いに1割以内、高さ 0.8 以上、中に文字を持つ矩形が、横に3つ以上
+  //   rects の中から、そういう並びを探して返す（いちばん長い並び。無ければ null）
+  const cardRow = (rects, texts, arrows = []) => {
+    const inside = (r, t) => t.x >= r.x - 0.02 && t.y >= r.y - 0.02 && t.x + t.w <= r.x + r.w + 0.02 && t.y + t.h <= r.y + r.h + 0.02;
+    const cards = rects.filter(r => r.h >= 0.8 && r.w >= 0.5 && (r.text || texts.some(t => inside(r, t))));
+    const near = (a, b) => Math.abs(a - b) <= 0.1 * Math.max(a, b);
+    let best = null;
+    cards.forEach(a => {
+      const same = cards.filter(b => Math.abs(b.y - a.y) <= 0.05 && near(b.w, a.w) && near(b.h, a.h)).sort((p, q) => p.x - q.x);
+      // 横に重ならないものだけ（左から順に、前の右端より右にあるもの）
+      const row = [];
+      same.forEach(b => { if (!row.length || b.x >= row[row.length - 1].x + row[row.length - 1].w - 0.02) row.push(b); });
+      // 隣どうしの間に矢印があれば、流れ（順番）の図として数えない
+      const linked = (p, q) => arrows.some(a => a.x + a.w / 2 >= p.x + p.w - 0.05 && a.x + a.w / 2 <= q.x + 0.05 && a.y + a.h / 2 >= p.y && a.y + a.h / 2 <= p.y + p.h);
+      if (row.length >= 3 && row.slice(1).every((q, i) => linked(row[i], q))) return;
+      if (row.length >= 3 && row.every(p => row.every(q => near(p.w, q.w) && near(p.h, q.h))) && (!best || row.length > best.length)) best = row;
+    });
+    if (!best) return null;
+    // 同じ大きさ・同じ列で、ほかの段に並ぶカード（3枚×2段など）も数える
+    const more = cards.filter(b => !best.includes(b) && Math.abs(b.y - best[0].y) > 0.05 && near(b.w, best[0].w) && near(b.h, best[0].h) && best.some(a => Math.abs(a.x - b.x) <= 0.05));
+    const rows = new Set([best[0].y, ...more.map(b => Math.round(b.y * 20) / 20)]).size;
+    return Object.assign(best, { total: best.length + more.length, rows });
+  };
+  const CARD_MSG = (n, total = n, rows = 1) => `カード（見出しと説明の箱）を${total > n ? `${total}枚（${n}枚×${rows}段）` : `${n}枚`}横に並べている。並べて挙げるなら1列の箇条（bullets・points）、1つを言うならその1つを大きく、比べるなら表、順番なら流れで描く`;
   const base = (title, lead, o = {}) => {
     const navNow = NAV && chapterNow ? NAV.find(n => n.ch === chapterNow || (n.subs || []).includes(chapterNow)) : null;
     if (title == null && navNow && !ACTION) title = navNow.name; // 章立て（nav）を1か所に書けば、タイトルはそこから取る
@@ -969,14 +1039,40 @@ function createDeck(pres, opts = {}) {
     track(s, o);
     FOCUS.push({ page, title, focus: o.focus });
     const fig = [], big = [], own = [];
-    const entry = { page, title, lead: lead ? String(lead) : "", so: o.so || null, answer: o.answer ? String(o.answer) : "", claim: o.focus !== false, ask: [].concat(o.ask || []).join(" ／ "), fig, big, own, heads: [], cards: [] };
+    const entry = { page, title, lead: lead ? String(lead) : "", so: o.so || null, answer: o.answer ? String(o.answer) : "", claim: o.focus !== false, ask: [].concat(o.ask || []).join(" ／ "), fig, big, own, heads: [], cards: [],
+      answers: [].concat(o.answers ?? []).map(q => String(q).trim()).filter(Boolean), evidence: o.evidence ? String(o.evidence) : "" };
     LEADS.push(entry);
     s._lead = entry;
     trackFig(s, page);
+    recordShapes(s, page);
+    // 効果の比較に実例（2026-12-09）：道具や手法の効果・違いを言うページは、同じ入力に対する実際の出力を並べ、出どころを o.evidence に書く
+    {
+      const said = `${title || ""}\n${lead || ""}`, m = said.match(EFFECT_WORDS);
+      if (m && !entry.evidence) warn(`効果・違いの比較（「${m[0]}」）に、実例の出どころ（base の o.evidence）が無い。道具や手法の効果を言うページは、同じ入力に対する実際の出力を並べ、出どころを evidence に書く。想定の手順を並べない`);
+    }
     // 題・リード・フッター・ナビを除いた、図の文字を控える
     ["addText", "addTable", "addChart"].forEach(m => { const f = s[m].bind(s); s[m] = (...a) => { if (!inChrome && !inFooter) { fig.push(...figTexts(m, a)); big.push(...bigTexts(m, a)); if (!inBox) own.push(...figTexts(m, a)); } return f(...a); }; });
-    if (title && o.focus === undefined) warn("見る所の宣言がない（base の o.focus に、持ち帰る1つ（最初に目が行くべき要素）を書く。false は、リードが主張を言わないページだけ）");
-    if (o.focus === false && lead && !/付録|参考|一覧|目次|アジェンダ/.test(String(title || ""))) warn("主張を言うリードがあるのに、見る所がない（focus: false）。持ち帰る1つ（語か数値）を決めて、それがいちばん大きく見える形にする");
+    const NONE = o.focus && typeof o.focus === "object" && !Array.isArray(o.focus) && "none" in o.focus;
+    if (NONE && !String(o.focus.none || "").trim()) warn("強調を描かない宣言（focus: { none }）に、理由が無い。「同格の一覧（何が同格か）」のように、なぜどれも強調しないかを書く");
+    if (NONE) NOEMPH.add(page);
+    // 強調する1つは、リードで名指しする（2026-12-09）：focus の「」の中の語が、リードに無ければ知らせる
+    if (typeof o.focus === "string" && lead) {
+      const nk = t => String(t).normalize("NFKC").replace(/\s/g, "");
+      const named = [...o.focus.matchAll(/「([^「」]+)」/g)].map(m => m[1]);
+      // 語のどれかがリードにあればよい：語そのもの（記号を除く）・語の中の数値・2字以上の漢字かカタカナの語・語頭の3字（「触ってもらう」と「触ってもらい」）
+      const L = nk(lead).replace(/[−-]/g, "");
+      const hit = w => {
+        const t = nk(w).replace(/[？?！!。、・「」（）()]/g, "");
+        if (!t) return true;
+        if (L.includes(t)) return true;
+        if ((t.replace(/[−-]/g, "").match(/\d+(\.\d+)?/g) || []).some(v => L.includes(v))) return true;
+        if ((t.match(/[一-龠々]{2,}|[ァ-ヴー]{2,}/g) || []).some(v => L.includes(v))) return true;
+        return t.length >= 4 && L.includes(t.slice(0, 3));
+      };
+      if (named.length && !named.some(hit)) FOCUS_UNNAMED[page] = (`見る所（focus）の「${named.join("」「")}」が、リードに無い。強調する1つは、リードで名指しし、なぜそれかを要素の隣に書く。名指しできないなら、その要素を強調しない（同格の一覧なら focus: { none: "同格の一覧（理由）" }）`);
+    }
+    if (title && o.focus === undefined) warn("見る所の宣言がない（base の o.focus に、持ち帰る1つ（最初に目が行くべき要素）を書く。false は、リードが主張を言わないページだけ。同格の一覧でどれも強調しないなら focus: { none: \"同格の一覧（理由）\" }）");
+    if (o.focus === false && lead && !/付録|参考|一覧|目次|アジェンダ/.test(String(title || ""))) warn("主張を言うリードがあるのに、見る所がない（focus: false）。持ち帰る1つ（語か数値）を決めて、それがいちばん大きく見える形にする。同格の一覧で、1つだけ強調すると誤解を生むなら focus: { none: \"同格の一覧（理由）\" } と宣言する");
     if (title) HEAD_TEXT.add(String(title));
     if (o.sub) HEAD_TEXT.add(String(o.sub));
     // 文字の置き場所（テーマの master.content.boxes で動かせる）
@@ -1253,7 +1349,7 @@ function createDeck(pres, opts = {}) {
     s.addShape(SH.OVAL, { x, y, w: d, h: d, fill: { color: C.emph }, line: { type: "none" } });
     T(s, String(n), { x, y, w: d, h: d, fontSize: d < 0.28 ? 9.5 : 11, bold: true, color: C.white, align: "center", valign: "middle", fontFace: FNUM });
   };
-  // 赤の番号丸（選んだ付箋・吹き出し・図中の位置。白い縁取り。cx, cy は中心。4.13）
+  // 赤の番号丸（吹き出し・図中の位置。白い縁取り。cx, cy は中心。4.13）
   const redDot = (s, n, cx, cy, d = 0.3) => s.addText(String(n), { shape: SH.OVAL, x: cx - d / 2, y: cy - d / 2, w: d, h: d, fill: { color: C.accent }, line: { color: C.white, width: 1.5 }, fontFace: FNUM, fontSize: d >= 0.32 ? 13 : 10, bold: true, color: C.white, align: "center", valign: "middle", margin: 0 });
   // 人のピクトグラム（頭＋肩。編集できる図形。round2SameRect に rectRadius を書くと壊れるので付けない。4.14）
   const person = (s, cx, top, d = 0.46, color = C.ink) => {
@@ -1466,7 +1562,9 @@ function createDeck(pres, opts = {}) {
       segLine(s, from[0], from[1], o.to[0], o.to[1], { color: C.accent, width: 1.25 });
       if (o.dot !== false) s.addShape(SH.OVAL, { x: o.to[0] - 0.05, y: o.to[1] - 0.05, w: 0.1, h: 0.1, fill: { color: C.accent }, line: { type: "none" } });
     }
-    s.addShape(SH.RECTANGLE, { x: o.x, y: o.y, w: o.w, h, fill: { color: C.white }, line: { color: C.emph, width: 1 }, shadow: { type: "outer", color: "000000", opacity: 0.15, blur: 6, offset: 2, angle: 90 } });
+    // 枠の色：既定は強調の色。赤（問題の印）と同じページに置く箱は tone: "plain"（灰の枠）にする。赤い文字と強調の枠を一緒に置かない（決まり31）
+    const frameC = o.tone === "plain" ? C.gray : C.emph;
+    s.addShape(SH.RECTANGLE, { x: o.x, y: o.y, w: o.w, h, fill: { color: C.white }, line: { color: frameC, width: 1 }, shadow: { type: "outer", color: "000000", opacity: 0.15, blur: 6, offset: 2, angle: 90 } });
     if (o.num !== undefined) numDot(s, o.num, o.x + 0.15, o.y + 0.15, 0.26);
     const tx = o.num !== undefined ? o.x + 0.52 : o.x + PAD.x, tw = o.x + o.w - tx - PAD.x;
     checkWrap(o.head, FS.head, tw); if (o.body) checkWrap(o.body, FS.body, tw);
@@ -1683,7 +1781,7 @@ function createDeck(pres, opts = {}) {
   const series = (drawFig, so = {}) => {
     let n = 0, head = null;
     const one = p => {
-      const s = base(p.title, p.lead, { key: p.key, section: p.section, focus: p.focus, ask: p.ask, so: p.so, answer: p.answer });
+      const s = base(p.title, p.lead, { key: p.key, section: p.section, focus: p.focus, ask: p.ask, so: p.so, answer: p.answer, answers: p.answers, evidence: p.evidence });
       // 同じ図の同じ話題を続けるページ（札を重ねず、題も同じ）は、題を1枚目のリードとも照らす
       if (!head) head = s._lead;
       else if (!p.overlay && s._lead.title === head.title) s._lead.base = head.lead;
@@ -1704,45 +1802,8 @@ function createDeck(pres, opts = {}) {
     return { page: one, pages: ps => ps.map(one) };
   };
 
-  // ---- 付箋ボード ----
-  // ブレスト専用。帯（区分）を上から、帯の中のまとまりを左から並べる。選んだ付箋だけ不透明＋赤枠＋赤の番号丸、他は透過45・灰字。傾けない
-  //   o.bands: [{ key, name, color, rows }], o.items: [{ band, group, text, pick? }], o.y0, o.sh（付箋の高さ）, o.fs（本文の文字。既定 5.5 の例外）
-  const stickyBoard = (s, o) => { smallOK = true; try { return stickyBoard0(s, o); } finally { smallOK = false; } };
-  const stickyBoard0 = (s, o) => {
-    const items = o.items, bands = o.bands, key = items.some(d => d.pick);
-    const lw = o.labelW ?? 1.0, x0 = M + lw + 0.1, cgap = 0.16, sg = 0.05, sh = o.sh ?? 0.5, rg = 0.045, th = 0.22, bg = o.bandGap ?? 0.12, fz = o.fs ?? 5.5;
-    const groupsOf = b => [...new Set(items.filter(d => d.band === b.key).map(d => d.group))];
-    const colsOf = b => groupsOf(b).map(g => Math.ceil(items.filter(d => d.band === b.key && d.group === g).length / b.rows));
-    // 付箋の幅：列数が一番多い帯で決める
-    const widest = bands.map(b => { const cs = colsOf(b); return { nc: cs.reduce((a, c) => a + c, 0), ng: cs.length }; }).sort((a, b) => (b.nc * 1000 + b.ng) - (a.nc * 1000 + a.ng))[0];
-    const sw = (W - M - x0 - cgap * (widest.ng - 1) - sg * (widest.nc - widest.ng)) / widest.nc;
-    let y = o.y0 ?? 2.2;
-    const geo = { bands: {}, items: [] };
-    bands.forEach(b => {
-      const its = items.filter(d => d.band === b.key), R = b.rows, bh = th + R * sh + (R - 1) * rg + 0.04;
-      rect(s, M, y + th + 0.02, 0.12, bh - th - 0.04, b.color);
-      T(s, [{ text: b.name, options: { breakLine: true } }, { text: `${its.length}件`, options: { fontSize: FS.note, color: C.gray, bold: false } }], { x: M + 0.2, y: y + th, w: lw - 0.2, h: bh - th, fontSize: FS.note, bold: true, valign: "middle", lineSpacingMultiple: 1.1 });
-      let x = x0;
-      groupsOf(b).forEach(g => {
-        const gi = its.filter(d => d.group === g), nC = Math.ceil(gi.length / R), cw = nC * sw + (nC - 1) * sg;
-        T(s, g, { x, y, w: Math.max(cw, 1.2), h: th, fontSize: FS.body, bold: true, color: C.soft, valign: "bottom", wrap: false });
-        gi.forEach((d, i) => {
-          const col = Math.floor(i / R), row = i % R, sx = x + col * (sw + sg), sy = y + th + 0.04 + row * (sh + rg), on = d.pick || !key;
-          // 選んだ付箋は左上に番号丸を置くため、本文の左余白を広げて丸と重ねない
-          s.addText(d.text, { shape: SH.RECTANGLE, x: sx, y: sy, w: sw, h: sh, fill: { color: b.color, transparency: on ? 0 : 45 }, line: d.pick ? { color: C.accent, width: 2.25 } : { type: "none" }, shadow: { type: "outer", color: "000000", opacity: 0.12, blur: 2, offset: 1, angle: 90 }, fontFace: F, fontSize: fz, color: on ? STICKY.text : darkPage() ? "FFFFFF" : STICKY.off, bold: !!d.pick, valign: "top", margin: d.pick ? [2.5, 2.5, 2, 10] : [2.5, 2.5, 2, 2.5], lineSpacingMultiple: 1.0, fit: "none" });
-          if (lineCount(d.text, fz, sw - (d.pick ? 0.18 : 0.07)) * lineH(fz, 1.0) > sh - 0.04) warn(`付箋の文字があふれる（${d.text.slice(0, 12)}…）`);
-          checkWrap(d.text, fz, sw - (d.pick ? 0.18 : 0.07));
-          if (d.pick) redDot(s, d.pick, sx - 0.02, sy - 0.02, 0.26);
-          geo.items.push({ ...d, x: sx, y: sy, w: sw, h: sh });
-        });
-        x += cw + cgap;
-      });
-      geo.bands[b.key] = { y, h: bh };
-      y += bh + bg;
-    });
-    if (y - bg > BOTTOM + 0.05) warn(`付箋ボードの下端 ${(y - bg).toFixed(2)} が本文の下端を超える`);
-    return geo;
-  };
+  // 付箋のボードは、2026-12-09 に部品から削除した
+  const stickyBoard = () => { throw new Error("stickyBoard は削除した（2026-12-09）。洗い出しの結果は、まとまりごとの箇条書き（bullets）にし、選んだものは points の要点で言う。状態で分けるなら stateMap"); };
 
   // ---- 数値 ----
   // ウォーターフォール：期ごとの増分は gray の棒＋「+値」bold、右端の累計の棒だけ区分色で積み、右に「区分 soft＋値 bold」（4.6）
@@ -2194,19 +2255,25 @@ function createDeck(pres, opts = {}) {
     o.series.forEach((sr, j) => { const [t, b] = seg[n - 1][j]; T(s, sr.name, { x: bx(n - 1) + bw + 0.15, y: (t + b) / 2 - 0.14, w: 1.6, h: 0.28, fontSize: FS.body, color: sr.main ? C.ink : C.soft, bold: !!sr.main, valign: "middle", wrap: false }); });
     return { bx, seg, slot, bw, k, base };
   };
-  // 要点と説明の2段：示唆・提言・申し送りのように、1項目に「言い切りの要点」と「その根拠の1文」があるときに使う（事実だけの列挙は bullets）
-  //   items: [{ head, body, refKey? }]（refKey で右端に「根拠 P.n」）, o: { y0（2.45）, pitch（本文の下端までを等分、最大 1.1）, headFs（17）, bodyFs（15）, refPrefix }
+  // 要点（2026-12-09 に要点だけにした）：示唆・提言・申し送り・要約のように、言い切りの要点を2〜5行並べる（事実だけの列挙は bullets）
+  //   要点の下に説明の文を描かない（本人「要点をちゃんと要点に絞れ」）。要る数字は要点の文の中に書き、詳しい根拠は refKey でそのページを指す
+  //   items: [{ head, refKey? }]（refKey で右端に「根拠 P.n」）, o: { y0（2.45）, pitch（本文の下端までを等分、最大 1.4）, headFs（24）, refPrefix }
+  //   body（説明の行）を渡すと警告して描かない（古い資料のため、呼べるようにだけしてある）
   const points = (s, items, o = {}) => {
-    const curTitle = (FOCUS[FOCUS.length - 1] || {}).title || "";
-    if (/要約|サマリー/.test(curTitle)) warn("要約を points（見出しと補足の文の羅列）で描かない。summary を使う：左に決めてほしいこと（結論）と主役の値、右に根拠を2〜4行並べる");
-    const y0 = o.y0 ?? 2.45, pitch = o.pitch ?? Math.min(1.25, (BOTTOM - y0) / items.length), hf = o.headFs ?? 22, bf = o.bodyFs ?? FS.lead; // 見出し 22pt・根拠 20pt（案B）
-    const w = BW - (items.some(it => it.refKey) ? 1.4 : 0);
+    if (o.bodyFs !== undefined || items.some(it => it.body)) warn(`要点の下に説明の行（body）を書かない（2026-12-09）。要点を言い切りの1行に絞り、要る数字は要点の文に入れる。詳しい根拠は refKey でそのページを指す。説明の行は描かずに進める（${(items.find(it => it.body) || {}).head || ""}）`);
+    if (items.length > 5) warn(`要点が多い（${items.length}）。5つまでに絞る`);
+    const hf = o.headFs ?? 24, n = Math.max(items.length, 1);
+    // 行は本文の下端までを等分する（1行の高さは 1.4 まで）。要点の行の間に、細線と余白
+    const y0 = o.y0 ?? 2.45, pitch = o.pitch ?? Math.min(1.4, (BOTTOM - y0) / n);
+    const hasRef = items.some(it => it.refKey), w = BW - (hasRef ? 1.4 : 0), x = M;
+    // 行は、太字の要点1行だけ。番号・黒丸・色の印は付けない。行の上下は薄い細線
     items.forEach((it, i) => {
-      const y = y0 + i * pitch;
-      if (textW(it.head, hf) > w) warn(`要点が1行に収まらない（${it.head}）`);
-      T(s, it.head, { x: M, y, w, h: 0.42, fontSize: hf, bold: true, valign: "middle", wrap: false });
-      if (it.body) { checkWrap(it.body, bf, w); T(s, it.body, { x: M, y: y + 0.48, w, h: 0.38 * Math.max(1, lineCount(it.body, bf, w)), fontSize: bf, color: C.soft, valign: "top", lineSpacingMultiple: 1.2 }); }
-      if (it.refKey) ref(s, it.refKey, { x: W - M - 1.2, y: y + 0.05, w: 1.2, prefix: o.refPrefix ?? "根拠 " });
+      const y = y0 + i * pitch, cy = y + pitch / 2;
+      if (textW(it.head, hf) > w) warn(`要点が1行に収まらない（${it.head}）。言葉を縮める`);
+      T(s, it.head, { x, y: cy - 0.3, w, h: 0.6, fontSize: hf, bold: true, color: C.ink, valign: "middle", wrap: false });
+      if (i === 0) hline(s, M, y, BW, { color: C.line, width: 0.75 });
+      hline(s, M, y + pitch, BW, { color: C.line, width: 0.75 }); // 行の上下を細線で区切る（最初の行の上と最後の行の下も）
+      if (it.refKey) ref(s, it.refKey, { x: W - M - 1.2, y: cy - 0.15, w: 1.2, h: 0.3, prefix: o.refPrefix ?? "根拠 " });
     });
   };
 
@@ -2286,57 +2353,8 @@ function createDeck(pres, opts = {}) {
     return { rowY: i => y0 + i * pitch + inset, X };
   };
 
-  // 要約（2026-12-03 に作り直した）：左に決めること（主役の値を最も大きく）、右に根拠を 2〜4 行並べる。左から右へ読めば「何を決めるか → なぜか」が分かる
-  //   前の版は、横長の枠の下に根拠を並べ、折れ線でつないでいた。体制図のような見た目で、値が小さく散るのでやめた。箱も、つなぎの線も描かない
-  //   要約を points（見出しと補足の文の羅列）で描かない。根拠は「値1つ＋見出し1つ」で、補足の文を付けない
-  //   o.decision: { label?（"決めていただくこと"）, text（何を決めるか。全角12字まで）, value（決める額・数。主役の値 66pt で強調の色）, ask?（値のすぐ後ろの短い語。例 "の承認"）}
-  //   o.reasons: [{ head（根拠の言い切り。全角18字ほど・2行まで）, value（根拠の数字。36pt 太字）, unit?（値の下の短い語。全角10字まで）, refKey? }]
-  //   o.link（右の列の上の語。既定 "根拠"）, o.y0（上端 2.35）
-  //   見る所は決めること（decision.value）。base の focus にその値を書く
-  const summary = (s, o) => {
-    const dc = o.decision || {}, rs = o.reasons || [];
-    if (!dc.text || dc.value === undefined) warn("要約：決めてほしいこと（decision の text と value）を書く。要約の主役は、何を決めるか");
-    if (rs.length < 2 || rs.length > 4) warn(`要約：根拠は 2〜4 個にする（${rs.length} 個）`);
-    const y0 = o.y0 ?? 2.35, y1 = BOTTOM - 0.15, n = Math.max(rs.length, 1);
-    const TEXT_FS = 28, BIG_FS = 66, ASK_FS = 24, VAL_FS = FOCUS_FS, HEAD_FS = FS.lead;
-    // 左：決めること
-    const vt = String(dc.value ?? ""), ask = String(dc.ask ?? "");
-    const vw = textW(vt, BIG_FS) + 0.15, aw = ask ? textW(ask, ASK_FS) + 0.1 : 0;
-    const lw = Math.min(6.0, Math.max(4.2, vw + aw, textW(dc.text || "", TEXT_FS) + 0.1));
-    if (textW(dc.text || "", TEXT_FS) > lw) warn(`要約：決めることの文が長い（${dc.text}）。全角12字ほどまでにする`);
-    if (vw + aw > lw) warn(`要約：決める値が左の列に入らない（${vt}${ask}）。単位を「万」「億」にするか、ask を省く`);
-    const cy = (y0 + y1) / 2;
-    T(s, dc.label || "決めていただくこと", { x: M, y: cy - 1.55, w: lw, h: 0.36, fontSize: FS.note, color: C.soft, valign: "middle", wrap: false });
-    T(s, dc.text || "", { x: M, y: cy - 1.05, w: lw, h: 0.6, fontSize: TEXT_FS, bold: true, color: C.ink, valign: "middle", wrap: false });
-    focusValue(s, vt, { x: M, y: cy - 0.3, w: vw, h: 1.25, fontSize: BIG_FS });
-    if (ask) T(s, ask, { x: M + vw, y: cy + 0.28, w: aw, h: 0.5, fontSize: ASK_FS, bold: true, color: C.ink, valign: "bottom", wrap: false });
-    // 区切りの縦線1本
-    const dx = M + lw + 0.45;
-    s.addShape(SH.LINE, { x: dx, y: y0, w: 0, h: y1 - y0, line: { color: C.line, width: 1 } });
-    // 右：根拠の行（値を右揃えで縦にそろえ、その右に言い切り）
-    const rx = dx + 0.45, rw = W - M - rx;
-    T(s, o.link ?? "根拠", { x: rx, y: y0, w: 3, h: 0.36, fontSize: FS.note, color: C.soft, valign: "middle", wrap: false });
-    const valW = Math.max(1.4, ...rs.map(r => Math.max(textW(String(r.value ?? ""), VAL_FS), r.unit ? textW(r.unit, FS.note) : 0))) + 0.15;
-    const hx = rx + valW + 0.35, refW = rs.some(r => r.refKey) ? 1.2 : 0, hw = W - M - hx - refW;
-    if (hw < 2.4) warn("要約：根拠の言い切りを置く幅が足りない。値か、決める値を短くする");
-    const top = y0 + 0.48, rh = Math.min(1.4, (y1 - top) / n);
-    const rows = rs.map((r, i) => {
-      const y = top + i * rh;
-      if (i) hline(s, rx, y, rw, { color: C.line, width: 0.75 });
-      if (r.body) warn(`要約：根拠に補足の文（body）を付けない（${r.head}）。言いたいことは head に1文で書き、数字は value に`);
-      if (r.unit && String(r.unit).length > 10) warn(`要約：値の下の語が長い（${r.unit}）。全角10字まで`);
-      const uh = r.unit ? 0.34 : 0, vy = y + (rh - 0.62 - uh) / 2;
-      T(s, String(r.value ?? ""), { x: rx, y: vy, w: valW, h: 0.62, fontSize: VAL_FS, bold: true, color: C.ink, fontFace: FNUM, align: "right", valign: "middle", wrap: false });
-      if (r.unit) T(s, r.unit, { x: rx, y: vy + 0.62, w: valW, h: uh, fontSize: FS.note, color: C.soft, align: "right", valign: "middle", wrap: false });
-      const nl = lineCount(r.head, HEAD_FS, hw);
-      if (nl > 2) warn(`要約：根拠の言い切りが ${nl} 行になる（${r.head}）。全角18字ほどに縮める`);
-      checkWrap(r.head, HEAD_FS, hw);
-      T(s, r.head, { x: hx, y, w: hw, h: rh, fontSize: HEAD_FS, bold: true, color: C.ink, valign: "middle", lineSpacingMultiple: 1.15 });
-      if (r.refKey) ref(s, r.refKey, { x: W - M - refW, y: y + rh / 2 - 0.15, w: refW, align: "right", prefix: "根拠 " });
-      return { x: rx, y, w: rw, h: rh };
-    });
-    return { decision: { x: M, y: y0, w: lw, h: y1 - y0 }, row: i => rows[i], col: i => rows[i] };
-  };
+  // 要約（左に決めることと大きな値、右に根拠の数値の行）は、2026-12-09 に部品から削除した（本人「これは使い物にならない」）
+  const summary = () => { throw new Error("summary は削除した（2026-12-09）。要約は points の要点だけで書く（言い切りの要点を2〜4行。根拠の数字は要点の文の中に書き、詳しい根拠は refKey でそのページを指す）。決めてほしいことと額はリードに書く"); };
 
   // ---- 詳細な表・多段の樹形図・プロジェクトのガント ----
   // 段階×観点の表（ジャーニーの表）は、2026-12-03 に部品から削除した（マス目に文を積む形）
@@ -2564,25 +2582,49 @@ function createDeck(pres, opts = {}) {
   // ---- 比較の表（数値・評価・選択の表の既定。罫線を使わず、ブロックと余白で組む） ----
   // 行ごとに1本の薄い塗りの帯（列は帯の中の余白で分ける）、行の間は白い溝。罫線・縦線・外枠は使わない
   // 調査（戦略コンサルの表）から取り入れたこと: 選択肢名は bold ink、単位は見出しに一度、数値は右揃え、判断の行で理由を書く、強調は1列か1行だけ
-  // ハーベイボール：v は 0〜4（0%・25%・50%・75%・100%）。判断の軸だけに使い、測れる軸は数値で書く
+  // ハーベイボール：v は 0〜4（0%・25%・50%・75%・100%）。2026-12-09 から compareTable は使わない（◎○△× の評価の記号にした）。古い資料のために残す
   const harvey = (s, cx, cy, v, d = 0.26) => {
     s.addShape(SH.OVAL, { x: cx - d / 2, y: cy - d / 2, w: d, h: d, fill: { color: v >= 4 ? C.ink : C.white }, line: { color: C.ink, width: 0.75 } });
     if (v > 0 && v < 4) s.addShape(SH.PIE, { x: cx - d / 2, y: cy - d / 2, w: d, h: d, angleRange: [270, (270 + 90 * v) % 360], fill: { color: C.ink }, line: { type: "none" } }); // 丸の塗りは1色（強調の色は見る所の枠だけ）
   };
+  // 評価の記号（2026-12-09）：日本の比較表で見慣れた ◎ ○ △ ×（◎＝よい、○＝満たす、△＝一部、×＝満たさない）
+  //   文字ではなく図形で描く（書体で太さと大きさが揺れないように）。線の太さは4つとも同じ、大きさは d（記号の外寸）
+  //   color で色を替える（◎ だけを強調の色にするときに使う）。cx, cy は中心
+  const MARKS = ["◎", "○", "△", "×"];
+  const BALL_MARK = ["×", "△", "△", "○", "◎"]; // 前の書き方 { ball: 0〜4 } の写し方：4→◎、3→○、2・1→△、0→×
+  const MARK_LABEL = { "◎": "よい", "○": "満たす", "△": "一部", "×": "満たさない" };
+  const evalMark = (s, cx, cy, mark, d = 0.3, color = C.ink) => {
+    const lw = Math.max(1.5, d * 6.5), ln = { color, width: lw };
+    if (mark === "◎" || mark === "○") {
+      s.addShape(SH.OVAL, { x: cx - d / 2, y: cy - d / 2, w: d, h: d, fill: { type: "none" }, line: ln });
+      if (mark === "◎") { const di = d * 0.46; s.addShape(SH.OVAL, { x: cx - di / 2, y: cy - di / 2, w: di, h: di, fill: { type: "none" }, line: ln }); }
+    } else if (mark === "△") {
+      const tw = d * 1.08, th = d * 0.96; // 三角は同じ外寸だと小さく見えるので、少し大きく
+      s.addShape(SH.ISOSCELES_TRIANGLE || "triangle", { x: cx - tw / 2, y: cy - th / 2 - d * 0.03, w: tw, h: th, fill: { type: "none" }, line: { ...ln, lineJoin: "round" } });
+    } else if (mark === "×") {
+      const xd = d * 0.78;
+      s.addShape(SH.LINE, { x: cx - xd / 2, y: cy - xd / 2, w: xd, h: xd, line: { ...ln, lineCap: "round" } });
+      s.addShape(SH.LINE, { x: cx - xd / 2, y: cy - xd / 2, w: xd, h: xd, flipH: true, line: { ...ln, lineCap: "round" } });
+    } else warn(`評価の記号が ◎・○・△・× のどれでもない（${mark}）`);
+  };
+  const markOf = c => (c && typeof c === "object" ? (c.mark != null ? String(c.mark) : c.ball != null ? BALL_MARK[Math.max(0, Math.min(4, Math.round(c.ball)))] : null) : null);
   // 比較の表
   //   o.cols: [{ head, sub?（使わない。警告が出る。単位は見出しの名前に「（万円）」のように書く）, w?, align?: "left"|"right", base?（比べる基準＝現状の列。見出しと値を soft）, strong?（推奨・選ぶ列。列全体を ink の枠で囲む）, tag?（見出しの上の札。例 "推奨"） }]
   //   o.rows: [{ label, sub?, group?（この行から始まる群の名前。例 "効果"）, strong?（選ぶ1行。帯を濃くし ink の枠）, cells: [cell, ...] }]
   //   o.judge: { label, cells }（最後の「判断」の行。各案を選ぶ・選ばない理由を1行で。結論は表の中に置く）
-  //   cell: 文字列・数値 | null（"—"） | { text, bold?, problem?（赤字） } | { ball: 0〜4, text }（ハーベイボール＋根拠） | { bar: 値, max, text, main? }（割合などの横棒＋値）
+  //   cell: 文字列・数値 | null（"—"） | { text, bold?, problem?（赤字） } | { mark: "◎"|"○"|"△"|"×" }（評価の記号） | { bar: 値, max, text, main? }（割合などの横棒＋値）
+  //     前の書き方 { ball: 0〜4 } も読める（4→◎、3→○、2・1→△、0→×）
+  //     ◎ を強調の色にするのは、決め手のセル（{ mark: "◎", focus: true }）と、o.emphMark: true（表の ◎ をすべて強調の色に）のときだけ。○△× は強調しない
   //   行は本文の下端（o.bottom）まで、列は本文の幅まで等しく広げる（1行の高さは 1.8 まで）
-  //   o.x（M）, o.w（BW）, o.y（最初の行の上端。既定 2.95）, o.labelW（2.4）, o.colGap（0.24）, o.fs（10.5。11行以上は 9.5 にしてよい）, o.legend（true でハーベイボールの凡例を右上に1行）
+  //   o.x（M）, o.w（BW）, o.y（最初の行の上端。既定 2.95）, o.labelW（2.4）, o.colGap（0.24）, o.fs（10.5。11行以上は 9.5 にしてよい）, o.legend（true で評価の記号の凡例を左上に1行。表に出てくる記号だけ。{ "◎": "最適", … } で名前を替える）
   //   強調は1ページ1か所: 列の strong か、行の strong のどちらか一方。太字にするのは選択肢名と決め手の値（cell.bold）だけ
   const compareTable = (s, o) => {
     // 表の組み方：(1) 行と列は本文の領域まで広げる（2026-11-28。下や右に大きな空きを残さない。1行の高さは 1.8 まで）
     //   (2) 値を主役にする。値は濃い 18pt、行の名前と列の見出しは控えめな 16pt（枠組みの文字が値より目立つと、値が後回しになる）
     //   (3) 1つの表には、同じ種類の値だけを入れる（数値・語・評価の丸を混ぜると、列を縦に読めない）。表の幅は中身に合わせる
     const x0 = o.x ?? M, wAll = o.w ?? BW, cg = o.colGap ?? 0.4, fs = o.fs ?? 20, hfs = fs - 1, lfs = fs - 1, pad = 0.1; // 値 20pt、行の名前と列の見出し 19pt（案B）
-    const textOf = c => c == null ? "—" : typeof c === "object" ? String(c.text ?? (c.stars != null ? `★${c.stars}` : c.ball != null ? `●${c.ball}` : "")) : String(c);
+    const textOf = c => c == null ? "—" : typeof c === "object" ? String(c.text ?? (c.stars != null ? `★${c.stars}` : markOf(c) ?? "")) : String(c);
+    const isEval = c => markOf(c) != null;
     const widest = (t, f) => Math.max(0, ...String(t).split("\n").map(l => textW(l, f)));
     if (o.rows.length > 5 || o.rows.length * o.cols.length > 20) warn(`表が大きい（${o.rows.length}行×${o.cols.length}列）。主張に効く行だけ残す（5行×4列まで）。違いを言いたいだけなら、表をやめて図にする`);
     // 数値の表で、行ごとに桁が違う（最大の値が10倍以上離れている）と、縦に並んだ数字を見比べてしまい、読みにくい。指標ごとの棒（metricBars）にする
@@ -2593,7 +2635,7 @@ function createDeck(pres, opts = {}) {
     const fixed = o.cols.reduce((a, c) => a + (c.w || 0), 0), flexN = o.cols.filter(c => !c.w).length;
     const fwMax = flexN ? (wAll - lw - fixed - cg * o.cols.length - pad) / flexN : 0;
     // 列の幅：中身のいちばん長い行に合わせる（上限は、幅いっぱいに等分したときの幅と 3.4 の小さいほう。長い文は折り返す）。o.fit: false で、幅いっぱいに等分する
-    const natW = j => Math.max(widest(o.cols[j].head, hfs), widest(o.cols[j].sub || "", FS.note), ...o.rows.map(r => { const c = r.cells[j]; return c && typeof c === "object" && c.stars != null ? (c.max ?? 5) * 0.25 : widest(textOf(c), c && typeof c === "object" && c.focus ? fs + 5 : fs) + (c && typeof c === "object" && c.ball != null ? 0.32 : 0); }), o.judge ? widest(textOf(o.judge.cells[j]), fs) : 0) + 0.2 + (o.cols[j].icon ? 0.4 : 0);
+    const natW = j => Math.max(widest(o.cols[j].head, hfs), widest(o.cols[j].sub || "", FS.note), ...o.rows.map(r => { const c = r.cells[j]; return c && typeof c === "object" && c.stars != null ? (c.max ?? 5) * 0.25 : isEval(c) ? 0.4 : widest(textOf(c), c && typeof c === "object" && c.focus ? fs + 5 : fs); }), o.judge ? widest(textOf(o.judge.cells[j]), fs) : 0) + 0.2 + (o.cols[j].icon ? 0.4 : 0);
     const fw = j => o.fit === false ? fwMax : Math.min(fwMax, 3.4, Math.max(1.3, natW(j)));
     const xs = []; let cx = x0 + lw + cg;
     o.cols.forEach((c, j) => { const w = c.w || fw(j); xs.push([cx, w]); cx += w + cg; });
@@ -2608,15 +2650,15 @@ function createDeck(pres, opts = {}) {
         cx = nx;
       } }
     const right = Math.min(x0 + wAll, cx - cg + pad), y0 = o.y ?? 2.95, hasTag = o.cols.some(c => c.tag), rg = o.rowGap ?? 0.05, gsp = 0.14;
-    const numLike = c => typeof c === "number" || (c != null && (typeof c !== "object" || (c.ball == null && c.bar == null)) && /^[-−+±]?[\d,.]+%?$/.test(textOf(c)));
+    const numLike = c => typeof c === "number" || (c != null && (typeof c !== "object" || (!isEval(c) && c.bar == null)) && /^[-−+±]?[\d,.]+%?$/.test(textOf(c)));
     const colAlign = o.cols.map((c, j) => c.align || (o.rows.length && o.rows.every(r => numLike(r.cells[j])) ? "right" : "left"));
     // 表は、一目で比べるためのもの。セルに文字を入れない（全部読まないと分からない表は、表の意味をなさない）
-    //   入れてよいのは、数値・ゲージ（{ bar, max }）・評価の丸（{ ball: 0〜4 }）・星（{ stars: n, max? }）と、全角4字までの短い札（「なし」「Mac」）だけ
-    { const isMark = c => c && typeof c === "object" && (c.ball != null || c.bar != null || c.stars != null);
+    //   入れてよいのは、数値・ゲージ（{ bar, max }）・評価の記号（{ mark: "◎"|"○"|"△"|"×" }）・星（{ stars: n, max? }）と、全角4字までの短い札（「なし」「Mac」）だけ
+    { const isMark = c => c && typeof c === "object" && (isEval(c) || c.bar != null || c.stars != null);
       const bad = [];
       o.rows.forEach(r => r.cells.forEach(c => {
         if (c == null || numLike(c)) return;
-        if (isMark(c)) { if (c.ball != null && c.text) bad.push(c.text); return; }
+        if (isMark(c)) { if (isEval(c) && c.text) bad.push(c.text); return; }
         if (em(textOf(c)) > 4) bad.push(textOf(c));
       }));
       if (bad.length) warn(`表のセルに文字が入っている（${bad.length}か所。「${String(bad[0]).slice(0, 12)}」ほか）。表のセルは、数値・ゲージ・評価の丸・星だけにする。文字で説明が要る内容は、表にしない（箇条書き・図にする）`);
@@ -2629,7 +2671,8 @@ function createDeck(pres, opts = {}) {
     const focusFsOf = c => !(c && typeof c === "object" && c.focus) ? fs : numLike(c) ? 22 : em(textOf(c)) <= 12 ? fs + 3 : fs;
     // 行の高さ：中身の行数から決める（1行 0.44、ハーベイボール＋根拠 0.48、2行 0.66 前後）。空きが出ても引き伸ばすのは 0.62 まで
     const need = r => Math.max(0.4, ...r.cells.map((c, j) => {
-      const w = xs[j][1] - (c && typeof c === "object" && c.ball != null ? 0.32 : c && typeof c === "object" && c.bar != null ? xs[j][1] * 0.55 : 0);
+      if (isEval(c)) return 0.5;
+      const w = xs[j][1] - (c && typeof c === "object" && c.bar != null ? xs[j][1] * 0.55 : 0);
       const cf = focusFsOf(c);
       return lineCount(textOf(c), cf, Math.max(0.3, w - (c && typeof c === "object" && c.focus ? 0.16 : 0.05))) * lineH(Math.min(cf, fs + 3), 1.15) + 0.2; // 18pt の数値1行は、ふつうの行の高さに収まる
     }), lineCount(r.label, lfs, lw - 0.25) * lineH(lfs, 1.15) + (r.sub ? lineH(9.5, 1.1) : 0) + 0.2);
@@ -2658,10 +2701,10 @@ function createDeck(pres, opts = {}) {
     });
     if (o.labelHead) T(s, o.labelHead, { x: x0, y: y0 - 0.4, w: Math.max(lw, textW(o.labelHead, FS.body) + 0.1), h: 0.3, fontSize: FS.body, color: C.soft, valign: "bottom", wrap: false });
     if (o.legend) {
-      const items = [[4, "満たす"], [2, "一部"], [0, "満たさない"]];
+      // 表に出てくる記号だけを、◎○△× の順に。凡例は札と同じ行の左端（行見出しの列の上）に置き、表の上に段を増やさない
+      const used = new Set(o.rows.flatMap(r => r.cells.map(markOf)).filter(Boolean)), names = { ...MARK_LABEL, ...(typeof o.legend === "object" ? o.legend : {}) };
       let lx = x0;
-      // 凡例は札と同じ行の左端（行見出しの列の上）に置き、表の上に段を増やさない。推奨の列の枠と重ねない
-      items.forEach(([v, t]) => { harvey(s, lx + 0.09, headY - 0.14, v, 0.16); T(s, t, { x: lx + 0.22, y: headY - 0.28, w: 1.4, h: 0.28, fontSize: FS.body, color: C.soft, valign: "middle", wrap: false }); lx += 0.28 + textW(t, FS.body) + 0.24; });
+      MARKS.filter(m => used.has(m)).forEach(m => { evalMark(s, lx + 0.12, headY - 0.14, m, 0.22); T(s, names[m], { x: lx + 0.26, y: headY - 0.28, w: 1.6, h: 0.28, fontSize: FS.body, color: C.soft, valign: "middle", wrap: false }); lx += 0.32 + textW(names[m], FS.body) + 0.28; });
     }
     // same＝その行の中で、ほかの列と同じ値（薄くする）。違う値だけが濃く残り、違いが形に出る（o.dimSame: false でやめる）
     const drawCellR = (c, j, y, h, rowStrong, same) => {
@@ -2672,9 +2715,11 @@ function createDeck(pres, opts = {}) {
       const cellFocus = !!(c && typeof c === "object" && c.focus);
       if (cellFocus) rect(s, x - cg / 2 + 0.03, y + 0.03, w + cg - 0.06, h - 0.06, TINT_STRONG, { color: C.emph, width: 1.75 });
       const bold = !!(c && typeof c === "object" && (c.bold || c.focus));
-      if (c && typeof c === "object" && c.ball != null) {
-        harvey(s, x + 0.1, y + h / 2, c.ball);
-        if (c.text) T(s, c.text, { x: x + 0.3, y, w: w - 0.3, h, fontSize: fs, color: bold ? C.ink : C.soft, bold, valign: "middle", lineSpacingMultiple: 1.15 });
+      if (isEval(c)) {
+        // 記号は列の左にそろえる（列の見出しと同じ側）。記号の違いは形で分かるので、行の中で同じ記号も薄くしない。◎ だけ、決め手のセルか o.emphMark のとき強調の色
+        const mk = markOf(c), on = mk === "◎" && (cellFocus || o.emphMark), d0 = 0.3;
+        evalMark(s, (al === "right" ? x + w - 0.05 - d0 / 2 : x + d0 / 2 + 0.04) + (cellFocus ? 0.06 : 0), y + h / 2, mk, d0, on ? C.emph : C.ink); // 同じ記号を薄くしない（記号の太さと濃さをそろえる）
+        if (c.text) T(s, c.text, { x: x + 0.45, y, w: w - 0.45, h, fontSize: fs, color: bold ? C.ink : C.soft, bold, valign: "middle", lineSpacingMultiple: 1.15 });
         return;
       }
       if (c && typeof c === "object" && c.stars != null) {
@@ -2788,6 +2833,15 @@ function createDeck(pres, opts = {}) {
     if (o.lanes) warn("工程の流れ図：担当ごとの受け渡しは swimlane で描く（processFlow の lanes は廃止）");
     const st = o.steps, n = st.length, rows = o.rows || [], fs = o.fs ?? FS.body, unit = o.unit ?? "日";
     checkOneEm(st, "工程の流れ図");
+    // 目的語の無い流れ（2026-12-09）：工程名がすべて動詞で終わり、どれにも「を」が無い（「深く調べる／証拠で検証する」）。同じ工程名は1回だけ知らせる
+    {
+      const names = st.map(it => String(it.name ?? "").replace(/\s/g, "").replace(/[（(][^（）()]*[)）]$/, ""));
+      const key = names.join("|");
+      if (names.length >= 2 && names.every(t => VERB_STEP.test(t)) && !names.some(t => t.includes("を")) && !VERB_STEP_SEEN.has(key)) {
+        VERB_STEP_SEEN.add(key);
+        warn(`工程の名前が、目的語の無い動詞だけ（${names.join("／")}）。何を・どうするかを書く（考え方のページは流れでなく、前提と手当の対で描く）`);
+      }
+    }
     const hasTime = st.some(it => it.work != null || it.wait != null || it.time);
     // 左の名前の欄は、いちばん長い名前（所要の見出し・行の名前）が1行で入る幅にする
     const lw = Math.max(o.labelW ?? 1.3, labelCol("工程の流れ図", [...(hasTime ? [o.timeLabel ?? "所要", "■ 作業"] : []), ...rows.map(r => r.label || "")], o.labelW, FS.block, 2.4));
@@ -2993,14 +3047,17 @@ function createDeck(pres, opts = {}) {
 
   // アーキテクチャ図：AWS の構成図のように、アイコンのノード・まとまりの領域・鉤の矢印で仕組みを描く
   //
-  //   ノード＝アイコンの札（正方形）＋名前 FS.block（18pt）bold＋短い説明 FS.body（16pt）soft。アイコンは opts.iconDir の PNG（icons/make-icons.js が作る。ブランドは実物の色、汎用は ink）
-  //   まとまり（社内・AWS・外部のサービスなど）は、薄い塗りの領域（style "fill"）か破線の境界（style "dash"）で囲み、左上に印と名前。入れ子にしてよい（AWS の中の社内の網など）
-  //   線は鉤に折った矢印（soft 1.25pt）。社外・非同期のやり取りは灰の破線。ラベルは線の一番長い区間の脇に FS.body（16pt）soft で短く
+  //   2026-12-09 に組み直した（本人「図の中の文字が主張が強すぎる。素朴アイコンで示すべき。AWS のアーキテクチャっぽく」）
+  //   ノード＝大きなアイコン（札を敷かない。一辺 o.iconSize、既定 0.56）が主役。名前はアイコンの下に 18pt・太字にせず soft で控えめに。説明（sub）は使わない
+  //     アイコンは opts.iconDir の PNG（icons/ の線の絵の1組。ブランドは実物の色）
+  //   まとまり（社内・外部のサービスなど）は、AWS のグループのように、枠の左上の角にアイコンの札（灰の塗りに白の絵）と名前（18pt・soft・太字にしない）を置く
+  //     style "fill"（薄い塗りの領域）・"line"（灰の実線の枠）・"dash"（灰の破線の枠）。入れ子にしてよい
+  //   線は鉤に折った矢印（灰 1.25pt）。社外・非同期のやり取りは灰の破線。ラベルは線の一番長い区間の脇に 18pt soft で短く
   //   強調は1種類：主役のノード（strong＝濃い塗り＋ink 枠）か、問題のノード（problem＝赤枠＋赤字）か、線（strong＝ink 2pt／problem＝赤 2pt）
   //   示唆は前面の番号つきの箱（o.notes、または同じ図を echo で敷いて戻り値の note で重ねる）。本筋でない区画（計測・運用など）は描かない
   //   座標は格子：本文の領域（x, y, w, h）を cols 列 × rows 行に割り、ノードは列 c・行 r（0 始まり。0.5 刻みなど小数も可）の升の中央に置く
   //   o.cols, o.rows（既定はノードの c・r の最大 + 1）, o.x（M）, o.y（2.2）, o.w（本文幅）, o.h（6.6 − y）
-  //   o.groups: [{ id?, name, sub?, icon?, c: [c0, c1], r: [r0, r1]（升の範囲。端を含む。小数も可）, style?: "fill"|"dash", inset?（升の縁からの内側 0.08） }]
+  //   o.groups: [{ id?, name, icon?（角の札の絵）, c: [c0, c1], r: [r0, r1]（升の範囲。端を含む。小数も可）, style?: "fill"|"line"|"dash", inset?（升の縁からの内側 0.08） }]
   //     描く順は配列の順（外側のまとまりを先に）。名前の高さ 0.4 を上に取るので、最上段のノードは r を 0.2〜0.4 ほど下げる
   //   o.nodes: [{ id, c, r, icon, name, sub?, strong?, problem? }]（sub は "\n" で2行まで）
   //   o.edges: [{ from, to, label?, dashed?, both?（両向き）, strong?, problem?, route?, mid?, via?, fromOff?, toOff?, labelPos?, labelSeg? }]
@@ -3008,7 +3065,7 @@ function createDeck(pres, opts = {}) {
   //       省くと、同じ行なら h、同じ列なら v、それ以外は hvh。via: [[c, r], …] で通る点を直接指定（最初と最後の点はノードと縦か横にそろえる）
   //     fromOff / toOff: 札の辺に沿って線の出入り口をずらす（in。平行な線を分ける）。labelPos: "a"（上）| "b"（下）| "l" | "r"。labelSeg: ラベルを置く区間の番号
   //   o.notes: [{ num, head, body?, x, y, w, h?, to: id }]（前面の示唆。白地に ink 枠の箱から、to のノードへ赤の線。箱が下なら名前の下端、上・横なら札の縁を指す）
-  //   o.tile（札の一辺 0.6）, o.only: [id]（そのノードだけを描く。echo の keep で、前面から指すノードを元の濃さに戻すときに使う）
+  //   o.iconSize（アイコンの一辺 0.56。0.5〜0.6 が目安。前の o.tile も同じ意味で読む）, o.only: [id]（そのノードだけを描く。echo の keep で、前面から指すノードを元の濃さに戻すときに使う）
   //   戻り値: { node(id) → {x, y, w, h, cx, cy, bottom}（札の矩形、bottom は名前の下端）, group(id) → {x, y, w, h}, cellX(c), cellY(r), note(s, 示唆) }
   const archDiagram = (s, o) => {
     needConcept("archDiagram");
@@ -3017,7 +3074,9 @@ function createDeck(pres, opts = {}) {
     const nc = o.cols ?? Math.ceil(Math.max(...nodes.map(n => n.c), ...(o.groups || []).map(g => g.c[1])) + 1);
     const nr = o.rows ?? Math.ceil(Math.max(...nodes.map(n => n.r), ...(o.groups || []).map(g => g.r[1])) + 1);
     const cw = w / nc, rh = h / nr, cellX = c => x0 + (c + 0.5) * cw, cellY = r => y0 + (r + 0.5) * rh;
-    const ts = o.tile ?? 0.6, shift = o.shift ?? 0.2, only = o.only ? new Set(o.only) : null;
+    const ts = o.iconSize ?? o.tile ?? 0.56, IP = 0.06, shift = o.shift ?? 0.22, only = o.only ? new Set(o.only) : null;
+    const NF = Math.max(18, minFig()); // ノードの名前・線のラベル・まとまりの名前の文字（控えめに。18pt）
+    if (ts < 0.45 || ts > 0.7) warn(`構成図：アイコンの大きさ（${ts}）は 0.5〜0.6 を目安にする。アイコンを主役に大きく`);
     checkOneEm([...nodes, ...(o.edges || [])], "構成図");
     // まとまり
     const G = {}, fills = [];
@@ -3028,28 +3087,31 @@ function createDeck(pres, opts = {}) {
       if (r.style === "fill") fills.push(r);
       if (only) return;
       if (r.style === "fill") rect(s, gx, gy, gw, gh, TINT);
-      else s.addShape(SH.RECTANGLE, { x: gx, y: gy, w: gw, h: gh, fill: { type: "none" }, line: { color: C.soft, width: 1, dashType: "dash" } });
-      let lx = gx + 0.14;
-      if (g.icon && icon(s, g.icon, lx + 0.13, gy + 0.22, 0.26)) lx += 0.34;
-      const runs = [{ text: g.name, options: { fontSize: FS.block, bold: true, color: C.ink } }];
-      if (g.sub) runs.push({ text: `　${g.sub}`, options: { fontSize: FS.body, color: C.soft } });
-      const lw = textW(g.name, FS.block) + (g.sub ? textW(`　${g.sub}`, FS.body) : 0) + 0.06;
-      T(s, runs, { x: lx, y: gy + 0.08, w: Math.min(lw, gx + gw - lx - 0.05), h: 0.28, valign: "middle", wrap: false });
+      else s.addShape(SH.RECTANGLE, { x: gx, y: gy, w: gw, h: gh, fill: { type: "none" }, line: { color: C.gray, width: 1, ...(r.style === "dash" ? { dashType: "dash" } : {}) } });
+      // 角の札：枠の左上の角にぴったり付けた灰の正方形に、白の線の絵（AWS のグループの印）。名前はその右に控えめに
+      const TS = 0.4;
+      let lx = gx + 0.12;
+      if (g.icon) { rect(s, gx, gy, TS, TS, C.soft); icon(s, g.icon, gx + TS / 2, gy + TS / 2, TS * 0.7, "w"); lx = gx + TS + 0.1; }
+      if (g.sub) warnSub("構成図のまとまり");
+      const lw = textW(g.name, NF) + 0.06;
+      T(s, g.name, { x: lx, y: gy, w: Math.min(lw, gx + gw - lx - 0.05), h: TS, fontSize: NF, color: C.soft, valign: "middle", wrap: false });
       if (lx + lw > gx + gw) warn(`構成図：まとまりの名前が枠に入らない（${g.name}）`);
-      r.label = [gx, gy, lx + lw - gx, 0.38];
+      r.label = [gx, gy, lx + lw - gx, TS + 0.04];
     });
     // ノードの位置：札の中心は升の中央から shift だけ上（名前を下に置くため）。同じ行の札は同じ高さになる
     const N = {};
     const inFill = (px, py) => fills.some(f => px > f.x && px < f.x + f.w && py > f.y && py < f.y + f.h);
     nodes.forEach(nd => {
-      const cx = cellX(nd.c), cy = cellY(nd.r) - shift, sub = nd.sub ? (warnSub("構成図のノード"), String(nd.sub)) : "";
-      const nameH = lineH(FS.block, 1.1), subH = sub ? sub.split("\n").length * lineH(FS.body, 1.1) : 0;
-      N[nd.id] = { x: cx - ts / 2, y: cy - ts / 2, w: ts, h: ts, cx, cy, bottom: cy + ts / 2 + 0.06 + nameH + subH, nameH, subH, nd };
+      const cx = cellX(nd.c), cy = cellY(nd.r) - shift;
+      if (nd.sub) warnSub("構成図のノード"); // 説明は描かない（名前だけ）
+      const nameH = String(nd.name).split("\n").length * lineH(NF, 1.1), subH = 0;
+      // 矩形はアイコンの外に IP だけ余白を取ったもの（線の端と強調の枠はここ）
+      N[nd.id] = { x: cx - ts / 2 - IP, y: cy - ts / 2 - IP, w: ts + 2 * IP, h: ts + 2 * IP, cx, cy, bottom: cy + ts / 2 + IP + 0.04 + nameH, nameH, subH, nd };
     });
     const node = id => { const r = N[id]; if (!r) throw new Error(`archDiagram: ノード ${id} が無い`); return r; };
     // 点検：名前が升の幅に収まるか、札・名前がまとまりの名前に重ならないか
     if (!only) nodes.forEach(nd => {
-      const r = N[nd.id], lw = Math.max(textW(nd.name, FS.block), ...(nd.sub ? String(nd.sub).split("\n").map(l => textW(l, FS.body)) : [0]));
+      const r = N[nd.id], lw = Math.max(...String(nd.name).split("\n").map(l => textW(l, NF)));
       if (lw > cw - 0.08) warn(`構成図：ノードの名前が升の幅（${cw.toFixed(2)}）に入らない（${nd.name}）。"\\n" で折るか cols を減らす`);
       const box = [r.cx - Math.max(ts, lw) / 2, r.y, Math.max(ts, lw), r.bottom - r.y];
       Object.values(G).forEach(g => { if (g.label && mxRectHit(box, g.label) > 0.001) warn(`構成図：「${nd.name}」がまとまりの名前に重なる。r を下げる`); });
@@ -3080,7 +3142,7 @@ function createDeck(pres, opts = {}) {
     };
     // ノードの占める矩形（札＋名前）。線とラベルがほかのノードを横切らないかの点検に使う
     // 札の矩形と、その下の名前の矩形の2つ
-    const nboxes = r => { const lw = Math.max(textW(r.nd.name, FS.block), ...(r.nd.sub ? String(r.nd.sub).split("\n").map(l => textW(l, FS.body)) : [0])); return [[r.x, r.y, r.w, r.h], [r.cx - lw / 2, r.y + r.h, lw, r.bottom - r.y - r.h]]; };
+    const nboxes = r => { const lw = Math.max(...String(r.nd.name).split("\n").map(l => textW(l, NF))); return [[r.x, r.y, r.w, r.h], [r.cx - lw / 2, r.y + r.h, lw, r.bottom - r.y - r.h]]; };
     const hitNode = (r, b) => nboxes(r).some(nb => mxRectHit(nb, b) > 0.0005);
     const segBox = (p, q) => [Math.min(p[0], q[0]) - 0.01, Math.min(p[1], q[1]) - 0.01, Math.abs(q[0] - p[0]) + 0.02, Math.abs(q[1] - p[1]) + 0.02];
     const EP = only ? [] : (o.edges || []).filter(e => {
@@ -3094,7 +3156,7 @@ function createDeck(pres, opts = {}) {
       });
     });
     EP.forEach(({ e, pts }) => {
-      const line = e.problem ? { color: C.accent, width: 2 } : e.strong ? { color: C.emph, width: 2 } : e.dashed ? { color: C.gray, width: 1.25, dashType: "dash" } : { color: C.soft, width: 1.25 };
+      const line = e.problem ? { color: C.accent, width: 2 } : e.strong ? { color: C.emph, width: 2 } : e.dashed ? { color: C.gray, width: 1.25, dashType: "dash" } : { color: C.gray, width: 1.25 };
       for (let i = 1; i < pts.length; i++) {
         const [x1, y1] = pts[i - 1], [x2, y2] = pts[i], last = i === pts.length - 1, first = i === 1;
         s.addShape(SH.LINE, { x: Math.min(x1, x2), y: Math.min(y1, y2), w: Math.max(Math.abs(x2 - x1), 0.001), h: Math.max(Math.abs(y2 - y1), 0.001), flipH: x2 < x1, flipV: y2 < y1,
@@ -3113,25 +3175,22 @@ function createDeck(pres, opts = {}) {
         };
         const segs = e.labelSeg != null ? [e.labelSeg + 1] : pts.map((_, i) => i).slice(1);
         const cand = segs.map(i => cutsOf(pts[i - 1], pts[i])).sort((u, v) => v.len - u.len)[0];
-        const horiz = cand.horiz, tw = textW(e.label, FS.body) + 0.08, mx = horiz ? cand.mid : cand.c, my = horiz ? cand.c : cand.mid;
+        const horiz = cand.horiz, tw = textW(e.label, NF) + 0.08, mx = horiz ? cand.mid : cand.c, my = horiz ? cand.c : cand.mid;
         const pos = e.labelPos || (horiz ? "a" : "r"), col = e.problem ? C.accent : C.soft;
         if (horiz && tw > cand.len - 0.12) warn(`構成図：線のラベルが線より長い（${e.label}）。境界やほかの線で切れた区間に入らない`);
         const box = pos === "a" ? [mx - tw / 2, my - 0.29, tw, 0.26] : pos === "b" ? [mx - tw / 2, my + 0.04, tw, 0.26] : pos === "l" ? [mx - 0.08 - tw, my - 0.13, tw, 0.26] : [mx + 0.08, my - 0.13, tw, 0.26];
         const hitLine = EP.some(q => q.e !== e && q.pts.some((pp, i) => i > 0 && mxRectHit(segBox(q.pts[i - 1], pp), box) > 0.0005));
         if (hitLine || Object.values(N).some(r => hitNode(r, box))) warn(`構成図：線のラベル「${e.label}」がほかの線かノードに重なる。labelPos・labelSeg を変える`);
-        T(s, e.label, { x: box[0], y: box[1], w: box[2], h: box[3], fontSize: FS.body, color: col, align: pos === "l" ? "right" : pos === "r" ? "left" : "center", valign: pos === "a" ? "bottom" : pos === "b" ? "top" : "middle", wrap: false });
+        T(s, e.label, { x: box[0], y: box[1], w: box[2], h: box[3], fontSize: NF, color: col, align: pos === "l" ? "right" : pos === "r" ? "left" : "center", valign: pos === "a" ? "bottom" : pos === "b" ? "top" : "middle", wrap: false });
       }
     });
-    // ノード：札（塗りの領域の中は白、外は tint）にアイコン、下に名前と説明
+    // ノード：大きなアイコンだけ（札を敷かない）、下に名前を控えめに。強調・問題のノードだけ、アイコンを枠で囲む
     Object.values(N).forEach(r => {
       const nd = r.nd;
       if (only && !only.has(nd.id)) return;
-      const base = inFill(r.cx, r.cy) ? C.white : TINT;
-      rect(s, r.x, r.y, r.w, r.h, emFill(nd, base), emLine(nd));
-      icon(s, nd.icon, r.cx, r.cy, ts * (o.iconScale ?? 0.6));
-      const runs = [{ text: nd.name, options: { fontSize: FS.block, bold: true, color: nd.problem ? C.accent : C.ink, breakLine: !!nd.sub } }];
-      if (nd.sub && (warnSub("図の要素"), true)) runs.push({ text: String(nd.sub), options: { fontSize: FS.body, color: C.soft } });
-      T(s, runs, { x: r.cx - cw / 2 + 0.03, y: r.y + r.h + 0.06, w: cw - 0.06, h: r.nameH + r.subH + 0.04, align: "center", valign: "top", lineSpacingMultiple: 1.1 });
+      if (nd.strong || nd.problem) rect(s, r.x, r.y, r.w, r.h, emFill(nd, null), emLine(nd));
+      icon(s, nd.icon, r.cx, r.cy, ts * (o.iconScale ?? 1));
+      T(s, String(nd.name), { x: r.cx - cw / 2 + 0.03, y: r.y + r.h + 0.04, w: cw - 0.06, h: r.nameH + 0.04, fontSize: NF, color: nd.problem ? C.accent : nd.strong ? C.ink : C.soft, align: "center", valign: "top", lineSpacingMultiple: 1.1 });
     });
     // 前面の示唆：箱から、指すノードの札の一番近い所へ赤の線（messageBox の to）
     const note = (s2, nt) => {
@@ -3210,7 +3269,7 @@ function createDeck(pres, opts = {}) {
   };
 
   // 状態を描き分けるマップ：区分ごとの枠（tint の列）に項目の白箱を縦に並べ、状態を塗り・枠・文字の描き方で描き分ける」「整理済みの能力・要件」、p41）
-  //   状態を3つ以上分けるときも塗りの色を増やさない。凡例は右上に細い枠の見本と名前だけ（図の下に注記を足さない）。付箋（ブレスト）には使わない
+  //   状態を3つ以上分けるときも塗りの色を増やさない。凡例は右上に細い枠の見本と名前だけ（図の下に注記を足さない）。ブレストの洗い出しには使わない
   //   o.groups: [{ name, items: [文字列 | { text, state }] }]（文字列は最初の状態）
   //   o.states: [{ key, label, style }]（style: "frame"＝白＋ink 1.25 枠＋太字、"dashed"＝塗りなし＋灰の破線＋灰字、"plain"＝白・枠なし・灰字、"fill"＝濃い塗り＋太字）
   //     既定は new（今回身についた・frame）／tried（経験した・dashed）／base（以前から・plain）
@@ -3521,125 +3580,116 @@ function createDeck(pres, opts = {}) {
     return { seg: i => segs[i], label: i => labels[i], anchor: i => items[i].anc, center, cx, cy, R, r };
   };
 
-  // 体制図（樹形）：責任者 → 部署 → チーム（チームリーダー）→ メンバー の3〜4階層を、分岐の線でつなぐ。部署とチームに人数、メンバーに役割と人数、兼務、社外の協力先を書く。主導する部署だけ強調
+  // 体制図（樹形）：責任者 → 部署 → チーム の3段の箱を、分岐の線でつなぐ。チームの箱の中に、リーダーの役職とメンバーの役割・人数を書く。主導する部署だけ強調
   //
-  //         部署の箱に人のピクトを並べただけの形は、部署の中の指揮の筋（誰がどのチームを率い、何人がどの役割か）が見えなかった。戦略コンサルの体制図は、樹形で階層と人数・役割・兼務を1枚に書く
-  //   線は所属の線だけ（灰 1pt の鉤の分岐）。社外の協力先は右端に、破線の枠と破線のつなぎで置く。ピクトは責任者とチームリーダーにだけ（大きな箱に人を並べない）
+  //   2026-12-09 に組み直した（本人「なんか見づらい」）。前の版は、4段目のメンバーを細い枝の線で1行ずつ吊るし、人の小さな絵・破線の枠・実線の枠・塗りが混ざっていた
+  //   今の形：箱は3段（責任者・部署・チーム）だけ。箱はすべて同じ薄い塗りで枠なし（主導の部署だけ濃い塗り＋強調の色の枠）。線は所属の線だけ（灰 1.25pt の鉤の分岐）
+  //   メンバーは、チームの箱の中に「役割　人数」の行で書く（枝の線を引かない）。人の絵は使わない。社外の協力先は右端に置き、つなぐ線だけ破線にする（箱は同じ形）
   //   o.head: { role, body?, tag?（既定 "責任者"） }
   //   o.staff: [{ role, body?, tag? }]（責任者の直属。責任者の右に横の線でつなぐ。事務局・PMO など）
-  //   o.depts: [{ name, count?, body?, lead?, ext?, teams: [{ name, leader?, dual?, members: [{ role, n, dual? }] }] }]
-  //     count＝部署の人数（"14名"。名前の下の行に役目 body と並べる）、lead＝主導する部署（濃い塗り＋ink 2pt 枠＋「主導」。1つだけ）、ext＝社外（右端にまとめる）
-  //     teams の leader＝チームリーダーの役職（"課長" など。2〜4字。小さな人のピクトを添え、左上の凡例で「チームのリーダー」と一度だけ言う）、dual＝兼務。members の n＝人数、dual＝兼務（役割の後に「兼務」）
-  //   o.x, o.w, o.y0（BODY）, o.bottom（BOTTOM）, o.headW（3.2）, o.teamGap（同じ部署のチームの間 0.1）, o.deptGap（部署の間 0.26）
+  //   o.depts: [{ name, count?, lead?, ext?, teams: [{ name, leader?, dual?, members: [{ role, n, dual? }] }] }]
+  //     count＝部署の人数（"15名"。名前の横に書く）、lead＝主導する部署（1つだけ）、ext＝社外（右端にまとめる）
+  //     teams の leader＝チームリーダーの役職（"課長" など）、dual＝兼務（役職の後に「・兼務」）。members の n＝人数、dual＝兼務
+  //   o.x, o.w, o.y0（BODY）, o.bottom（BOTTOM）, o.headW（3.2）, o.teamGap（同じ部署のチームの間 0.1）, o.deptGap（部署の間 0.24）
   //   戻り値: { head, staff(k), dept(i), team(i, j), member(i, j, k) → {x, y, w, h} } … 重ね技で前面から指すときに使う
   const orgChart = (s, o) => {
     const D = o.depts, x0 = o.x ?? M, wAll = o.w ?? (W - M - x0), y0 = o.y0 ?? BODY, bottom = o.bottom ?? BOTTOM;
     if (D.filter(d => d.lead).length > 1) warn("体制図：主導する部署（lead）は1つだけにする");
+    if (D.some(d => d.body)) warn("体制図：部署の役目の文（body）は書かない。部署の名前と人数だけにする");
     const firstExt = D.findIndex(d => d.ext), lastInt = firstExt < 0 ? D.length - 1 : firstExt - 1;
     if (firstExt >= 0 && D.slice(firstExt).some(d => !d.ext)) warn("体制図：社外の協力先は右端にまとめる");
     const teamsOf = d => d.teams && d.teams.length ? d.teams : [];
-    const ig = o.teamGap ?? 0.1, dg = o.deptGap ?? 0.26, eg = firstExt > 0 ? 0.26 : 0;
+    const ig = o.teamGap ?? 0.1, dg = o.deptGap ?? 0.24, eg = firstExt > 0 ? 0.16 : 0;
     const nLeaf = D.reduce((a, d) => a + Math.max(1, teamsOf(d).length), 0);
     const lfW = (wAll - D.reduce((a, d) => a + (Math.max(1, teamsOf(d).length) - 1) * ig, 0) - dg * (D.length - 1) - eg) / nLeaf;
     const teamX = [], deptR = []; { let x = x0; D.forEach((d, i) => { if (i) x += dg + (i === firstExt ? eg : 0); const xs = []; for (let j = 0; j < Math.max(1, teamsOf(d).length); j++) { if (j) x += ig; xs.push(x); x += lfW; } teamX.push(xs); deptR.push({ x: xs[0], w: x - xs[0] }); }); }
-    const pad = 0.08, ln = { color: C.gray, width: 1 }, dl = { color: C.gray, width: 1, dashType: "dash" };
-    // 高さ：部署とチームの箱は文字の量でそろえ、残りをメンバーの行に使う
-    // 部署の箱：1行目に名前、2行目に「主導」・人数・役目（幅の狭い部署でも名前を折らない）
-    const deptSub = d => `${d.lead ? "主導　" : ""}${d.count ? d.count + "　" : ""}${d.body || ""}`.trim();
-    const deptRuns = d => {
-      const r = [{ text: d.name, options: { fontSize: FS.head, bold: true, color: d.ext ? C.soft : C.ink, breakLine: !!deptSub(d) } }];
-      if (d.lead) r.push({ text: "主導　", options: { fontSize: FS.note, bold: true, color: C.ink } });
-      if (d.count) r.push({ text: `${d.count}${d.body ? "　" : ""}`, options: { fontSize: FS.body, bold: true, color: d.ext ? C.soft : C.ink } });
-      if (d.body) r.push({ text: d.body, options: { fontSize: FS.body, color: C.soft } });
-      return r;
-    };
-    const dNeed = Math.max(...D.map((d, i) => lineCount(d.name, FS.head, deptR[i].w - 2 * pad) * lineH(FS.head, 1.15) + (deptSub(d) ? lineCount(deptSub(d), FS.body, deptR[i].w - 2 * pad) * lineH(FS.body, 1.15) : 0)));
+    const pad = 0.1, ln = { color: C.gray, width: 1.25 }, dl = { color: C.gray, width: 1.25, dashType: "dash" };
+    const NF = FS.block, SF = FS.body; // 箱の名前 20pt 太字、役職・役割・人数 19pt
+    // 部署の箱：名前と人数を1行で。1行に入らない部署は、名前の後で改行して人数を2行目に（どの部署も同じ高さの箱にする）
+    const deptLine = d => `${d.name}${d.count ? "　" + d.count : ""}`;
+    const leadW = textW("主導", SF) + 0.1, dAvail = i => deptR[i].w - 2 * pad - (D[i].lead ? leadW : 0);
+    // 1つでも2行になるなら、人数のある部署はすべて2行にそろえる（1行と2行が混ざると読みにくい）
+    const anyTwo = D.some((d, i) => !!d.count && textW(deptLine(d), NF) > dAvail(i));
+    const twoLine = i => anyTwo && !!D[i].count;
+    if (D.some((d, i) => textW(d.name, NF) > dAvail(i))) warn(`体制図：部署の名前が箱の幅に入らない（${D.find((d, i) => textW(d.name, NF) > dAvail(i)).name}）`);
+    const dNeed = Math.max(...D.map((d, i) => (twoLine(i) ? 2 : 1) * lineH(NF, 1.15)));
     const allTeams = D.flatMap(d => teamsOf(d));
-    const tNeed = Math.max(0.3, ...allTeams.map(t => lineCount(t.name, FS.block, lfW - 2 * pad) * lineH(FS.block, 1.1) + (t.leader ? lineH(FS.body, 1.2) + 0.04 : 0)));
-    // 縦の配分：最小の間と行の高さで組み、余りを階層の間とメンバーの行に配る（上に詰めて下を空けない）
-    const hH = o.headH ?? 0.8, dH = dNeed + 0.2, tH = tNeed + 0.18;
-    const maxRows = Math.max(1, ...allTeams.map(t => (t.members || []).length)), row0 = 0.3;
-    const spare = Math.max(0, bottom - (y0 + hH + 0.34 + dH + 0.3 + tH + 0.12 + maxRows * row0));
-    const rowH = Math.min(0.42, row0 + spare * 0.5 / maxRows), rest = spare - (rowH - row0) * maxRows;
-    const g1 = 0.34 + rest / 2, g2 = 0.3 + rest / 2;
-    const dy = y0 + hH + g1, ty = dy + dH + g2, my = ty + tH + 0.12;
-    if (my + maxRows * 0.26 > bottom + 0.02) warn("体制図：メンバーの行が本文の下端に入らない（行を減らすか、チームの名前を短くする）");
-    // 責任者：社内の部署の中央の上。人のピクト＋役割
+    const tHead = Math.max(...allTeams.map(t => lineCount(t.name, NF, lfW - 2 * pad) * lineH(NF, 1.1) + (t.leader ? lineH(SF, 1.15) : 0)));
+    const maxRows = Math.max(0, ...allTeams.map(t => (t.members || []).length));
+    // 縦の配分：最小の間で組み、余りを段の間（0.6 まで）とメンバーの行（0.44 まで）に配る。チームの箱は本文の下端まで
+    // 入らないときは、段の間（0.2 まで）、メンバーの行の高さ（1行の文字の高さまで）の順に詰める
+    const hH = o.headH ?? 0.8, dH = dNeed + 0.24, avail = bottom - y0;
+    let row0 = 0.36, gMin = 0.34, mGap = 0.14;
+    const needOf = () => hH + gMin + dH + gMin + mGap + tHead + 0.12 + maxRows * row0 + 0.12;
+    if (needOf() > avail) gMin = Math.max(0.2, gMin - (needOf() - avail) / 2);
+    if (needOf() > avail) mGap = 0.08;
+    if (needOf() > avail && maxRows) row0 = Math.max(lineH(SF, 1.0), row0 - (needOf() - avail) / maxRows);
+    const need0 = needOf();
+    let spare = Math.max(0, avail - need0);
+    if (avail - need0 < -0.02) warn("体制図：チームの箱の中のメンバーの行が、本文の下端に入らない（行を減らすか、名前を短くする）");
+    const gAdd = Math.min(0.26, spare / 2); spare -= 2 * gAdd;
+    const rowH = maxRows ? Math.min(0.44, row0 + spare / maxRows) : row0;
+    const g1 = gMin + gAdd, g2 = gMin + gAdd;
+    const dy = y0 + hH + g1, ty = dy + dH + g2, tH = bottom - ty;
+    // 責任者：社内の部署の中央の上
     const midX = (deptR[0].x + deptR[lastInt].x + deptR[lastInt].w) / 2, hw = o.headW ?? 3.2, head = { x: midX - hw / 2, y: y0, w: hw, h: hH };
     const H0 = o.head || {};
-    // 凡例：チームの箱の小さなピクトはチームのリーダー（各チームで「リーダー」と書かず、凡例で一度だけ言う）
-    if (allTeams.some(t => t.leader) && head.x > x0 + 2.2) {
-      person(s, x0 + 0.07, y0 + 0.06, 0.07, C.emph);
-      T(s, "チームのリーダー", { x: x0 + 0.22, y: y0, w: 1.9, h: 0.26, fontSize: FS.note, color: C.soft, valign: "middle", wrap: false });
-    }
     rect(s, head.x, head.y, hw, hH, TINT);
-    person(s, head.x + 0.36, y0 + (hH - 0.17 * 2.17) / 2, 0.17, C.emph);
-    T(s, [{ text: H0.tag ?? "責任者", options: { fontSize: FS.note, bold: true, color: C.gray, breakLine: true } }, { text: H0.role ?? "", options: { fontSize: FS.head, bold: true, color: C.ink, breakLine: !!H0.body } }, ...(H0.body ? [{ text: H0.body, options: { fontSize: FS.body, color: C.soft } }] : [])],
-      { x: head.x + 0.68, y: y0, w: hw - 0.8, h: hH, valign: "middle", lineSpacingMultiple: 1.1 });
+    T(s, [{ text: H0.tag ?? "責任者", options: { fontSize: SF, color: C.soft, breakLine: true } }, { text: H0.role ?? "", options: { fontSize: NF, bold: true, color: C.ink, breakLine: !!H0.body } }, ...(H0.body ? [{ text: H0.body, options: { fontSize: SF, color: C.soft } }] : [])],
+      { x: head.x + pad, y: y0, w: hw - 2 * pad, h: hH, align: "center", valign: "middle", lineSpacingMultiple: 1.05 });
+    if (textW(H0.role ?? "", NF) > hw - 2 * pad) warn(`体制図：責任者の役割（${H0.role}）が箱の幅に入らない（headW を広げる）`);
     // 直属（事務局など）：責任者の右に横の線でつなぐ
     const staff = [];
     (o.staff || []).forEach((sf, k) => {
-      const sw = o.staffW ?? 2.6, sx = head.x + hw + 0.45 + k * (sw + 0.2), sh = hH - 0.12, sy = y0 + 0.06;
+      const sw = o.staffW ?? 2.6, sx = head.x + hw + 0.45 + k * (sw + 0.2), sh = hH, sy = y0;
       segLine(s, k ? staff[k - 1].x + staff[k - 1].w : head.x + hw, y0 + hH / 2, sx, y0 + hH / 2, ln);
       rect(s, sx, sy, sw, sh, TINT);
-      T(s, [{ text: sf.tag ?? "直属", options: { fontSize: FS.note, bold: true, color: C.gray, breakLine: true } }, { text: sf.role, options: { fontSize: FS.block, bold: true, color: C.ink, breakLine: !!sf.body } }, ...(sf.body ? [{ text: sf.body, options: { fontSize: FS.body, color: C.soft } }] : [])],
+      T(s, [{ text: sf.tag ?? "直属", options: { fontSize: SF, color: C.soft, breakLine: true } }, { text: sf.role, options: { fontSize: NF, bold: true, color: C.ink, breakLine: !!sf.body } }, ...(sf.body ? [{ text: sf.body, options: { fontSize: SF, color: C.soft } }] : [])],
         { x: sx + pad, y: sy, w: sw - 2 * pad, h: sh, valign: "middle", lineSpacingMultiple: 1.05 });
-      if (sf.body) checkWrap(sf.body, FS.body, sw - 2 * pad);
-      // 役割（role）は1行で入れる。タグ・役割・本文の行が箱の高さに入るか、箱が右の余白に入るかも確かめる
-      if (textW(sf.role, FS.block) > sw - 2 * pad) warn(`体制図：直属の箱の役割（${sf.role}）が幅に入らない（${FS.block}pt で全角${Math.floor((sw - 2 * pad) * 72 / FS.block)}字まで。staffW を広げるか、役割を縮める）`);
-      // 1行の高さ（×1.2×1.05）には字面の上下の余白が含まれるので、箱の高さを 0.08 まで超えても見た目ではみ出さない（タグ＋役割の2行で確かめた）
-      const sNeed = lineH(FS.note, 1.05) + lineCount(sf.role, FS.block, sw - 2 * pad) * lineH(FS.block, 1.05) + (sf.body ? lineCount(sf.body, FS.body, sw - 2 * pad) * lineH(FS.body, 1.05) : 0);
+      if (textW(sf.role, NF) > sw - 2 * pad) warn(`体制図：直属の箱の役割（${sf.role}）が幅に入らない（${NF}pt で全角${Math.floor((sw - 2 * pad) * 72 / NF)}字まで。staffW を広げるか、役割を縮める）`);
+      const sNeed = lineH(SF, 1.05) + lineCount(sf.role, NF, sw - 2 * pad) * lineH(NF, 1.05) + (sf.body ? lineCount(sf.body, SF, sw - 2 * pad) * lineH(SF, 1.05) : 0);
       if (sNeed > sh + 0.08) warn(`体制図：直属の箱（${sf.role}）の文字が箱の高さに入らない（本文を縮めるか、headH を広げる）`);
       if (sx + sw > W - M + 0.02) warn(`体制図：直属の箱（${sf.role}）が右の余白にはみ出す（staffW・headW を狭める）`);
       staff.push({ x: sx, y: sy, w: sw, h: sh });
     });
-    // 責任者 → 部署：幹の線と分岐。社外は破線
+    // 責任者 → 部署：幹の線と分岐。社外へは破線
     const bus1 = dy - g1 / 2, dcx = i => deptR[i].x + deptR[i].w / 2;
     segLine(s, midX, y0 + hH, midX, bus1, ln);
     if (lastInt >= 0) { segLine(s, Math.min(dcx(0), midX), bus1, Math.max(dcx(lastInt), midX), bus1, ln); for (let i = 0; i <= lastInt; i++) segLine(s, dcx(i), bus1, dcx(i), dy, ln); }
     if (firstExt >= 0) { segLine(s, Math.max(dcx(lastInt), midX), bus1, dcx(D.length - 1), bus1, dl); for (let i = firstExt; i < D.length; i++) segLine(s, dcx(i), bus1, dcx(i), dy, dl); }
     const team = [], member = [];
     D.forEach((d, i) => {
-      const r0 = deptR[i], ext = !!d.ext;
-      // 部署の箱：名前・人数・役目。主導は濃い塗り＋ink 2pt 枠＋「主導」
-      rect(s, r0.x, dy, r0.w, dH, d.lead ? TINT_STRONG : ext ? C.white : TINT, d.lead ? { color: C.emph, width: 2 } : ext ? dl : null);
-      T(s, deptRuns(d), { x: r0.x + pad, y: dy, w: r0.w - 2 * pad, h: dH, valign: "middle", lineSpacingMultiple: 1.15 });
-      checkWrap(d.name, FS.head, r0.w - 2 * pad); if (deptSub(d)) checkWrap(deptSub(d), FS.body, r0.w - 2 * pad);
+      const r0 = deptR[i], ext = !!d.ext, line = ext ? dl : ln;
+      // 部署の箱：名前と人数。主導は濃い塗り＋強調の色の枠と、右端に「主導」
+      rect(s, r0.x, dy, r0.w, dH, d.lead ? TINT_STRONG : TINT, d.lead ? { color: C.emph, width: 2 } : null);
+      T(s, [{ text: d.name, options: { fontSize: NF, bold: true, color: C.ink, breakLine: twoLine(i) } }, ...(d.count ? [{ text: twoLine(i) ? d.count : `　${d.count}`, options: { fontSize: SF, color: C.ink } }] : [])],
+        { x: r0.x + pad, y: dy, w: r0.w - 2 * pad - (d.lead ? leadW : 0), h: dH, valign: "middle", lineSpacingMultiple: 1.15 });
+      if (d.lead) T(s, "主導", { x: r0.x + r0.w - pad - leadW, y: dy, w: leadW, h: dH, fontSize: SF, bold: true, color: C.emph, align: "right", valign: "middle", wrap: false });
       // 部署 → チーム
-      const ts = teamsOf(d), bus2 = ty - g2 / 2, line = ext ? dl : ln, tcx = j => teamX[i][j] + lfW / 2;
+      const ts = teamsOf(d), bus2 = ty - g2 / 2, tcx = j => teamX[i][j] + lfW / 2;
       if (ts.length > 1) { segLine(s, dcx(i), dy + dH, dcx(i), bus2, line); segLine(s, tcx(0), bus2, tcx(ts.length - 1), bus2, line); ts.forEach((_, j) => segLine(s, tcx(j), bus2, tcx(j), ty, line)); }
       else if (ts.length === 1) segLine(s, dcx(i), dy + dH, dcx(i), ty, line);
       team.push([]); member.push([]);
       ts.forEach((t, j) => {
         const tx = teamX[i][j], tr = { x: tx, y: ty, w: lfW, h: tH };
         team[i].push(tr);
-        rect(s, tx, ty, lfW, tH, ext ? C.white : TINT, ext ? dl : null);
-        const runs = [{ text: t.name, options: { fontSize: FS.block, bold: true, color: ext ? C.soft : C.ink, breakLine: !!t.leader } }];
-        T(s, runs, { x: tx + pad, y: ty + 0.09, w: lfW - 2 * pad, h: tH - 0.18 - (t.leader ? lineH(FS.body, 1.2) + 0.04 : 0), valign: "middle", lineSpacingMultiple: 1.1 });
-        checkWrap(t.name, FS.block, lfW - 2 * pad);
-        // チームリーダー：小さなピクト＋役職（兼務なら「兼務」）
-        if (t.leader) {
-          const ly = ty + tH - 0.09 - lineH(FS.body, 1.2);
-          person(s, tx + pad + 0.06, ly + 0.03, 0.07, ext ? C.pale : C.ink);
-          T(s, [{ text: t.leader, options: { fontSize: FS.body, color: C.soft } }, ...(t.dual ? [{ text: "　兼務", options: { fontSize: FS.note, bold: true, color: C.gray } }] : [])],
-            { x: tx + pad + 0.2, y: ly, w: lfW - 2 * pad - 0.2, h: lineH(FS.body, 1.2), valign: "middle", wrap: false });
-          if (textW(`${t.leader}${t.dual ? "　兼務" : ""}`, FS.body) > lfW - 2 * pad - 0.2) warn(`体制図：「${t.name}」のリーダーの行がチームの幅に入らない`);
-        }
-        // メンバー：チームの左の縦の線から枝を出し、役割と人数を1行ずつ
-        const ms = t.members || [];
-        if (ms.length) {
-          const spx = tx + 0.12, lastY = my + (ms.length - 0.5) * rowH;
-          segLine(s, spx, ty + tH, spx, lastY, line);
-          ms.forEach((m, k) => {
-            const yy = my + k * rowH, cyy = yy + rowH / 2, mr = { x: spx + 0.14, y: yy, w: tx + lfW - spx - 0.14, h: rowH }, nw = textW(`${m.n}名`, FS.body) + 0.04;
-            member[i][j] = member[i][j] || []; member[i][j].push(mr);
-            segLine(s, spx, cyy, spx + 0.1, cyy, line);
-            T(s, [{ text: m.role, options: { fontSize: FS.body, color: C.soft } }, ...(m.dual ? [{ text: "　兼務", options: { fontSize: FS.note, bold: true, color: C.gray } }] : [])],
-              { x: mr.x, y: yy, w: mr.w - nw, h: rowH, valign: "middle", wrap: false });
-            T(s, `${m.n}名`, { x: mr.x + mr.w - nw, y: yy, w: nw, h: rowH, fontSize: FS.body, bold: true, color: ext ? C.soft : C.ink, align: "right", valign: "middle", wrap: false });
-            if (textW(`${m.role}${m.dual ? "　兼務" : ""}`, FS.body) > mr.w - nw + 0.01) warn(`体制図：「${t.name}」の役割（${m.role}）が幅に入らない`);
-          });
-        }
+        rect(s, tx, ty, lfW, tH, TINT);
+        // 上：チームの名前（太字）と、リーダーの役職
+        const leaderT = t.leader ? `${t.leader}${t.dual ? "・兼務" : ""}` : "";
+        T(s, [{ text: t.name, options: { fontSize: NF, bold: true, color: C.ink, breakLine: !!leaderT } }, ...(leaderT ? [{ text: leaderT, options: { fontSize: SF, color: C.soft } }] : [])],
+          { x: tx + pad, y: ty + 0.1, w: lfW - 2 * pad, h: tHead + 0.04, valign: "top", lineSpacingMultiple: 1.05 });
+        checkWrap(t.name, NF, lfW - 2 * pad);
+        if (leaderT && textW(leaderT, SF) > lfW - 2 * pad) warn(`体制図：「${t.name}」のリーダーの行がチームの幅に入らない`);
+        // 下：メンバーの役割と人数（枝の線は引かない。人数は右にそろえる）
+        const ms = t.members || [], my = ty + 0.1 + tHead + mGap;
+        ms.forEach((m, k) => {
+          const yy = my + k * rowH, mr = { x: tx + pad, y: yy, w: lfW - 2 * pad, h: rowH }, nt = `${m.n}名`, nw = textW(nt, SF) + 0.04;
+          (member[i][j] = member[i][j] || []).push(mr);
+          const roleT = `${m.role}${m.dual ? "・兼務" : ""}`;
+          T(s, roleT, { x: mr.x, y: yy, w: mr.w - nw, h: rowH, fontSize: SF, color: C.soft, valign: "middle", wrap: false });
+          T(s, nt, { x: mr.x + mr.w - nw, y: yy, w: nw, h: rowH, fontSize: SF, bold: true, color: C.ink, align: "right", valign: "middle", wrap: false });
+          if (textW(roleT, SF) > mr.w - nw - 0.05) warn(`体制図：「${t.name}」の役割（${roleT}）が幅に入らない`);
+        });
       });
     });
     return { head, staff: k => staff[k], dept: i => ({ x: deptR[i].x, y: dy, w: deptR[i].w, h: dH }), team: (i, j) => team[i][j], member: (i, j, k) => (member[i][j] || [])[k] };
@@ -4842,10 +4892,14 @@ function createDeck(pres, opts = {}) {
     LATER.forEach(fn => fn());
     // 聞き手の前提：宣言していなければ知らせる（2026-11-25）
     if (AUD === undefined) deckWarn(`[deck-parts] 聞き手の前提（createDeck の audience）を決めていない。"first-time"（その事業・製品を初めて聞く）か "insider"（前提を共有済み）を書く。初見なら、新しい物は一言のコンセプト（concept）から入る`);
+    // 資料の目的と読み手の問い（2026-12-09）：読み手が読後にできること（purpose）と、読み手の問い（questions）を先に決める
+    if (!PURPOSE || !Array.isArray(QUESTIONS) || !QUESTIONS.length) deckWarn(`[deck-parts] 資料の目的（createDeck の purpose：読み手が読後にできること）か、読み手の問い（questions：問いの配列）を決めていない。両方を書き、各ページの base に、そのページが答える問い（answers）を書く`);
     // アジェンダ：8 枚以上の資料は、表紙（と要約）の後にアジェンダを置く（2026-11-25）
     if (!AGENDA_DONE && page >= 8) deckWarn(`[deck-parts] アジェンダのページが無い（${page} 枚）。8 枚以上の資料は、表紙（と要約）の後にアジェンダを置く：createDeck の nav に章立てを書き、agendaPage() を呼ぶ。各ページのタイトルは章の項目名になる。「15 枚」のような枚数の指定は、表紙とアジェンダを数えない本編の数として扱い、アジェンダを省く理由にしない`);
     // グラフのページ：見る所の値（FOCUS_FS・強調の色）が1つだけあるか
-    FOCUS.forEach(f => { if (!CHARTP[f.page] || f.focus === false) return; const n = BIGF[f.page] || 0; if (!n) deckWarn(`[deck-parts] P.${f.page} グラフの見る所の値が無い。見る所の値を ${FOCUS_FS}pt・強調の色で、見る所の隣に書く（focusValue か、部品の focusValue の口）`); else if (n > 1) deckWarn(`[deck-parts] P.${f.page} 見る所の大きな値が ${n} つある。強調の色の大きな値は1つにする`); });
+    // 強調を描かないと宣言したページ（focus: { none }）に、強調の色の大きな値があれば知らせる
+    NOEMPH.forEach(pg => { if (BIGF[pg]) deckWarn(`[deck-parts] P.${pg} 強調を描かないと宣言した（focus: { none }）のに、強調の色の大きな値が ${BIGF[pg]} つある。同格の一覧なら強調を外す。1つを持ち帰らせるなら、focus にその要素を書き、リードで名指しする`); });
+    FOCUS.forEach(f => { if (!CHARTP[f.page] || f.focus === false || NOEMPH.has(f.page)) return; const n = BIGF[f.page] || 0; if (!n) deckWarn(`[deck-parts] P.${f.page} グラフの見る所の値が無い。見る所の値を ${FOCUS_FS}pt・強調の色で、見る所の隣に書く（focusValue か、部品の focusValue の口）`); else if (n > 1) deckWarn(`[deck-parts] P.${f.page} 見る所の大きな値が ${n} つある。強調の色の大きな値は1つにする`); });
     // リードの数字は、同じページの図で確かめられるようにする。10 までの数え方（「2つ」「5年で」「3社」）は除き、「4割」は 40 でもよい。図の文字が無いページは見ない
     LEADS.forEach(l => {
       if (ACTION || !l.title || !l.lead || /付録|参考|一覧|目次|アジェンダ/.test(l.title)) return;
@@ -4908,15 +4962,53 @@ function createDeck(pres, opts = {}) {
     // 聴講者が持ちうる疑問：リードのある全ページで、問いと答えの場所を書いてから点検する（画面には出さない）
     const noAsk = LEADS.filter(l => l.lead && !l.ask).map(l => l.page);
     if (noAsk.length) deckWarn(`[deck-parts] 聴講者が持ちうる疑問（base の o.ask）が空のページ：${noAsk.map(p => `P.${p}`).join("、")}。聴講者として「何を？どれ？どうする？どれくらい？」と問い、答えがリードか同じページの図にあるかを書く（無ければリードを直す）`);
+    // 読み手の問い（2026-12-09）：主張を言うページは、questions のどれに答えるかを answers に書く。どのページも答えていない問いを知らせる
+    if (Array.isArray(QUESTIONS) && QUESTIONS.length) {
+      const QS = QUESTIONS.map(q => String(q).trim());
+      if (opts.soWhat !== false) {
+        const claims = LEADS.filter(l => l.lead && l.claim && !/付録|参考/.test(String(l.title || "")));
+        const noAns = claims.filter(l => !l.answers.length).map(l => l.page);
+        if (noAns.length) deckWarn(`[deck-parts] そのページが答える読み手の問い（base の o.answers）が無いページ：${noAns.map(p => `P.${p}`).join("、")}。createDeck の questions の中の問いを、そのまま書く。どの問いにも答えないページは、資料から外すか、問いを足す`);
+      }
+      LEADS.forEach(l => { const bad = l.answers.filter(q => !QS.includes(q)); if (bad.length) deckWarn(`[deck-parts] P.${l.page} 答える問い（answers）の「${bad.join("」「")}」が、createDeck の questions に無い。questions の文をそのまま写すか、questions に足す`); });
+      const done = new Set(LEADS.flatMap(l => l.answers));
+      const left = QS.filter(q => !done.has(q));
+      if (left.length) deckWarn(`[deck-parts] 読み手の問い（questions）の「${left.join("」「")}」に、どのページも答えていない（answers に無い）。答えるページを足すか、問いを外す`);
+    }
+    // 見る所の名指し（2026-12-09）：コンセプトのページは、一言そのものが見る所なので見ない
+    Object.keys(FOCUS_UNNAMED).forEach(pg => { if (!(PARTS_ON[pg] || new Set()).has("concept")) deckWarn(`[deck-parts] P.${pg} ${FOCUS_UNNAMED[pg]}`); });
+    // 分担はスイムレーン（2026-12-09）：題かリードが分担・役割・担当・受け渡しを言うのに、swimlane も raciTable も使っていない
+    LEADS.forEach(l => {
+      const m = `${l.title || ""}\n${l.lead}`.match(SHARE_WORDS), used = PARTS_ON[l.page] || new Set();
+      if (m && !used.has("swimlane") && !used.has("raciTable")) deckWarn(`[deck-parts] P.${l.page} 題かリードが「${m[0]}」を言うのに、swimlane も raciTable も使っていない。誰が何をし、どこで受け渡すかは、swimlane（受け渡しの流れ）か raciTable（作業ごとの実行・決定）で描く。箱を並べて分担を書かない`);
+    });
+    // カードの横並び（2026-12-09）：資料の作り手が直接描いた矩形（rect・s.addShape・塗りのある文字の箱）だけを見る。部品の中の矩形は、部品が知らせる
+    Object.keys(SHAPES).forEach(pg => {
+      const row = cardRow(SHAPES[pg].filter(r => !r.part || process.env.CARD_DIAG), TEXTS[pg] || [], ARROWS[pg] || []);
+      if (!row) return;
+      const parts = [...new Set(row.map(r => r.part).filter(Boolean))];
+      if (parts.length && process.env.CARD_DIAG) { console.log(`CARD_DIAG\tP.${pg}\t${parts.join(",")}\t${row.length}`); if (row.every(r => r.part)) return; }
+      deckWarn(`[deck-parts] P.${pg} ${CARD_MSG(row.length, row.total, row.rows)}`);
+    });
+    // 題が、並んだ要素の1つの名前（2026-12-09）：題と同じ文字が図の領域にあり、それと同じ大きさ・太さの文字が同じページにほかにもある（並んだ見出しの1つ）
+    LEADS.forEach(l => {
+      const tt = String(l.title || "").replace(/\s/g, "");
+      if (!tt) return;
+      const ts = TEXTS[l.page] || [];
+      const hit = ts.find(t => t.t === tt && t.y >= BODY - 0.1);
+      // 並んだ見出し：同じ太さで、同じ大きさか、同じ高さに並ぶ（強調した1つだけ大きいことがある）近い大きさ（差 4pt まで）の文字
+      const peer = t => t !== hit && t.t !== tt && t.bold === hit.bold && t.y >= BODY - 0.1 && (t.fs === hit.fs || (Math.abs(t.fs - hit.fs) <= 4 && Math.abs(t.y - hit.y) <= 0.1));
+      if (hit && ts.some(peer)) deckWarn(`[deck-parts] P.${l.page} 題が、図に並ぶ見出しの1つ（${tt}）と同じ。題はページ全体の中身の名前にする`);
+    });
     // 外部の製品・会社：図の中に名前があるのに、そのページにアイコンが無ければ知らせる
     Object.keys(BRANDS_ON).forEach(pg => Object.keys(BRANDS_ON[pg]).forEach(k => { if (!(ICONS_ON[pg] || {})[k]) deckWarn(`[deck-parts] P.${pg} 外部の製品・会社（${k}）を図に出しているが、アイコンが無い。公式のアイコンを取得して icons/ に置き、名前の横に置く（scripts/fetch_icon.py）`); }));
     // 線の絵の色：資料の色の組（文字の色・強調の色）で塗ってあるかを確かめる
     if (lineIconUsed && (!ICON_TINT || String(ICON_TINT.ink).toUpperCase() !== String(C.ink).toUpperCase() || String(ICON_TINT.emph).toUpperCase() !== String(C.emph).toUpperCase()))
       deckWarn(`[deck-parts] 線の絵（アイコン）の色が、資料の色の組と合っていない（アイコン: ${ICON_TINT ? ICON_TINT.ink + "・" + ICON_TINT.emph : "塗っていない"}、資料: ${C.ink}・${C.emph}）。作業フォルダで塗り直す: python3 <skills>/pptx-deck-design/scripts/tint_icons.py icons --ink ${C.ink} --emph ${C.emph} --accent ${C.accent}`);
     // 見る所の一覧：点検で、画像を見て最初に目が行った所と引き比べる（review-checklist）
-    if (opts.focusList !== false) fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".focus.md", "# 見る所の一覧\n\n画像だけを見て「最初に目が行く所」を答え、下の宣言と合うかを確かめる。合わないページは、強調を直す。\n\n| ページ | タイトル | 見る所（宣言） |\n|---|---|---|\n" + FOCUS.filter(f => f.title).map(f => `| ${f.page} | ${f.title} | ${f.focus === false ? "（列挙。見る所なし）" : f.focus ?? "（宣言なし）"} |`).join("\n") + "\n");
+    if (opts.focusList !== false) fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".focus.md", "# 見る所の一覧\n\n画像だけを見て「最初に目が行く所」を答え、下の宣言と合うかを確かめる。合わないページは、強調を直す。\n\n| ページ | タイトル | 見る所（宣言） |\n|---|---|---|\n" + FOCUS.filter(f => f.title).map(f => `| ${f.page} | ${f.title} | ${f.focus === false ? "（列挙。見る所なし）" : f.focus && typeof f.focus === "object" && "none" in f.focus ? `（強調なし）${String(f.focus.none || "").replace(/\|/g, "｜")}` : f.focus ?? "（宣言なし）"} |`).join("\n") + "\n");
     // 題とリードの一覧：題の言葉と、リードだけを通して読んだ話の通りを確かめる（review-checklist）
-    if (opts.leadList !== false) { const cell = v => String(v || "—").replace(/\n/g, "").replace(/\|/g, "｜"); fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".leads.md", "# 題とリードの一覧\n\nページごとに、題・図の見出し（前面の札の見出し）・リードを横に比べる。題は、そのページの図とリードが扱う中身の名前か（「何の？」の答えが、図の見出しかリードにあるか）。結論がまだ出ていないページに、結論を先取りする題が付いていないか。\n\nアジェンダの項目名と題は、日本の会議で普通に言う言葉か、読んで何のことか分かるか（何の？どれ？）を確かめる。\n\n" + (NAV ? `アジェンダの項目名：${NAV.map(n => cell(n.name)).join("／")}\n\n` : "") + "「だから何」の列だけを上から順に読み、種類どおりの中身か（事実の言い直しでないか）、根拠が同じページにあるかを確かめる。論点は、「論点の答え」の場所で本当に答えているかを開いて確かめる。\n\n資料全体を通して3つを問う。①提案は、最初に示した目標との差を埋めるか（埋めないなら、いくら足りないかを言ったか）。②判断の基準に届かない時、どうするかを言ったか。③承認を頼む費用は、基準ぎりぎりの結果でも見合うか（数字を突き合わせる）。\n\nリードだけを上から順に読み、話が通るかを確かめる。2文目があるページは、足したのが判断か次の行動の1つだけで、蛇足でないかを確かめる。疑問の欄は、聴講者として「何を？どれ？どうする？どれくらい？」と問い、答えがリードか同じページの図にあるかを確かめる。無ければリードを直す。\n\n| ページ | タイトル | 図の見出し／札の見出し | リード | だから何 | 論点の答え | 聴講者が持ちうる疑問 |\n|---|---|---|---|---|---|---|\n" + LEADS.filter(l => l.title || l.lead).map(l => `| ${l.page} | ${cell(l.title)} | ${cell([...new Set(l.heads), ...l.cards.map(c => `札：${c}`)].join(" ／ "))} | ${cell(l.lead)} | ${l.lead ? (soList(l.so).length ? cell(soList(l.so).map(x => x.type ? `${x.type}：${x.text}` : x.text).join(" ／ ")) : l.claim ? "（未記入）" : "—") : "—"} | ${cell(l.answer)} | ${l.lead ? l.ask ? cell(l.ask) : "（未記入）" : "—"} |`).join("\n") + "\n"); }
+    if (opts.leadList !== false) { const cell = v => String(v || "—").replace(/\n/g, "").replace(/\|/g, "｜"); fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".leads.md", "# 題とリードの一覧\n\n" + (PURPOSE || QUESTIONS ? `資料の目的（読み手が読後にできること）：${cell(PURPOSE)}\n\n読み手の問い：${[].concat(QUESTIONS || []).map(cell).join("／") || "—"}\n\n「答える問い」の列を上から読み、問いの順に答えが並ぶか、答えの無い問いが無いかを確かめる。\n\n` : "") + "ページごとに、題・図の見出し（前面の札の見出し）・リードを横に比べる。題は、そのページの図とリードが扱う中身の名前か（「何の？」の答えが、図の見出しかリードにあるか）。結論がまだ出ていないページに、結論を先取りする題が付いていないか。\n\nアジェンダの項目名と題は、日本の会議で普通に言う言葉か、読んで何のことか分かるか（何の？どれ？）を確かめる。\n\n" + (NAV ? `アジェンダの項目名：${NAV.map(n => cell(n.name)).join("／")}\n\n` : "") + "「だから何」の列だけを上から順に読み、種類どおりの中身か（事実の言い直しでないか）、根拠が同じページにあるかを確かめる。論点は、「論点の答え」の場所で本当に答えているかを開いて確かめる。\n\n資料全体を通して3つを問う。①提案は、最初に示した目標との差を埋めるか（埋めないなら、いくら足りないかを言ったか）。②判断の基準に届かない時、どうするかを言ったか。③承認を頼む費用は、基準ぎりぎりの結果でも見合うか（数字を突き合わせる）。\n\nリードだけを上から順に読み、話が通るかを確かめる。2文目があるページは、足したのが判断か次の行動の1つだけで、蛇足でないかを確かめる。疑問の欄は、聴講者として「何を？どれ？どうする？どれくらい？」と問い、答えがリードか同じページの図にあるかを確かめる。無ければリードを直す。\n\n| ページ | タイトル | 図の見出し／札の見出し | リード | だから何 | 論点の答え | 答える問い | 聴講者が持ちうる疑問 |\n|---|---|---|---|---|---|---|---|\n" + LEADS.filter(l => l.title || l.lead).map(l => `| ${l.page} | ${cell(l.title)} | ${cell([...new Set(l.heads), ...l.cards.map(c => `札：${c}`)].join(" ／ "))} | ${cell(l.lead)} | ${l.lead ? (soList(l.so).length ? cell(soList(l.so).map(x => x.type ? `${x.type}：${x.text}` : x.text).join(" ／ ")) : l.claim ? "（未記入）" : "—") : "—"} | ${cell(l.answer)} | ${cell(l.answers.join(" ／ "))} | ${l.lead ? l.ask ? cell(l.ask) : "（未記入）" : "—"} |`).join("\n") + "\n"); }
     // ナビゲーションは、テーマの nav か opts.miniNav: true のときだけ描く（章立て nav は、アジェンダとタイトルに使う。現在地はタイトルで分かる）
     if (NAV && opts.miniNav !== false) {
       const baseT = TH.nav || {}, baseStyle = NAV_STYLE, layouts = {};
@@ -4952,9 +5044,9 @@ function createDeck(pres, opts = {}) {
     return outPath;
   };
 
-  return {
+  const API = {
     // トークン
-    C, TINT, TINT_STRONG, BA_BG, CAT, CAT_ALT, STICKY, FS, FS_DISPLAY, GAP, PAD, W, H, M, BW, BODY, BOTTOM, FH, Y, F,
+    C, TINT, TINT_STRONG, BA_BG, CAT, CAT_ALT, FS, FS_DISPLAY, GAP, PAD, W, H, M, BW, BODY, BOTTOM, FH, Y, F,
     FHEAD, FNUM, LEAD_FS, theme: TH, // テーマ（読み込んだ設定。colors・font・sizes・footer・cover・layout・icons）
     // 状態
     get page() { return page; }, PAGE, setChapter, mark, later, ref,
@@ -4963,7 +5055,7 @@ function createDeck(pres, opts = {}) {
     // 骨格
     base, cover, chapter, divider, agenda, agendaPage, source, bullets, points, summary, concept,
     // 表・比較
-    blockTable, compareTable, raciTable: formGuard("raciTable", raciTable), metricBars, roadmap: formGuard("roadmap", roadmap), harvey, journeyMap,
+    blockTable, compareTable, raciTable: formGuard("raciTable", raciTable), metricBars, roadmap: formGuard("roadmap", roadmap), harvey, evalMark, journeyMap,
     // 因果
     logicTree: formGuard("logicTree", logicTree), kpiTree: formGuard("kpiTree", kpiTree),
     // 時系列
@@ -4986,6 +5078,21 @@ function createDeck(pres, opts = {}) {
     // 書き出し
     finalize,
   };
+  // 部品の呼び出し中（PART）を記録する（2026-12-09）。部品の中で描いた矩形は、カードの横並びに数えない。使った部品はページごとに控える（分担の点検）
+  //   包まないもの：資料の作り手が直接描く道具（文字・線・矩形・小さな印）、ページを作る base、重ね技の器（echo・series・overlay。中の図は作り手が描く）、書き出し
+  const NOT_PART = new Set(["T", "hline", "segLine", "rect", "link", "leadBreak", "textW", "lineCount", "focusValue", "base", "setChapter", "mark", "later", "ref",
+    "echo", "series", "overlay", "arrowR", "PT", "numDot", "redDot", "person", "icon", "iconPath", "fmtNum", "source", "arrowSeg", "polyArrow", "finalize"]);
+  Object.keys(API).forEach(k => {
+    const dsc = Object.getOwnPropertyDescriptor(API, k);
+    if (!dsc || !("value" in dsc) || typeof dsc.value !== "function" || NOT_PART.has(k)) return;
+    const fn = dsc.value;
+    API[k] = (...a) => {
+      if (page) (PARTS_ON[page] ??= new Set()).add(k);
+      const prev = PART; if (!PART) PART = k;
+      try { return fn(...a); } finally { PART = prev; if (page) (PARTS_ON[page] ??= new Set()).add(k); }
+    };
+  });
+  return API;
 }
 
-module.exports = { createDeck, themeFrom, PALETTES, themeLayers, findThemeFiles, C, TINT, TINT_STRONG, BA_BG, CAT, CAT_ALT, STICKY, FS, FS_DISPLAY, GAP, PAD, W, H, M, BW, BODY, BOTTOM, leadBreak, textW, lineCount };
+module.exports = { createDeck, themeFrom, PALETTES, themeLayers, findThemeFiles, C, TINT, TINT_STRONG, BA_BG, CAT, CAT_ALT, FS, FS_DISPLAY, GAP, PAD, W, H, M, BW, BODY, BOTTOM, leadBreak, textW, lineCount };

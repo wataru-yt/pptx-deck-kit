@@ -11,7 +11,7 @@
 //   自作の図（2列）  … 作り始め方・頼み方の、まずい形とよい形（同じ段を同じ位置に置く）
 //   archDiagram      … アプリの3つの部品と、操作が流れる道筋
 //   roadmap          … 作る順番
-//   自作の図（文の部品） … 困りごとを短い文にする
+//   自作の図（文の部品） … 困りごとを短い文にする（1文を続けて大きく、部品は語の下の線と名前で）
 //   自作の図（画面）  … 紙に描く画面
 //   cycleDiagram     … 試して直す繰り返し
 //   hBars            … つまずきの多い順
@@ -22,7 +22,17 @@ const { createDeck } = require("./deck-parts");
 
 const OUT = path.resolve(process.argv[2] || path.join(__dirname, "sample-training.pptx"));
 const pres = new pptxgen();
+// 資料の目的（読み手が読後にできること）と、読み手の問い。各ページの base の answers に、そのページが答える問いを書く
+const QS = [
+  "最初は、どれくらいの大きさで作るか",
+  "アプリは、どう動くか",
+  "何から順に進めるか",
+  "どこでつまずきやすいか",
+  "演習で何をするか",
+];
 const d = createDeck(pres, {
+  purpose: "アプリ開発が初めての受講者が、持ち物の確認アプリを小さく作り、人に試してもらうところまで1人で進められる",
+  questions: QS,
   audience: "first-time",
   theme: "blue",
   title: "はじめてのアプリ開発",
@@ -40,7 +50,7 @@ d.agendaPage();
 // ===== 1. ねらい：一言で言う → 作り始める大きさ =====
 // 伝えたいこと：最初は小さく／持ち帰る1つ：「1つだけ」／支える情報：なし（次のページで違いを見せる）
 d.setChapter(1);
-d.concept(d.base("最初に作るアプリ", "初めて作るアプリは、困りごとを解く機能を絞った小さな形が基本。", { so: { 結論: "困りごとを解く機能を絞った小さな形が基本" }, ask: "どこまで絞る？ → 中央の一言の「1つだけ」", focus: "中央の「1つだけ」" }), {
+d.concept(d.base("最初に作るアプリ", "初めて作るアプリは、困りごとを解く機能を1つだけに絞った小さな形が基本。", { answers: QS[0], so: { 結論: "困りごとを解く機能を1つだけに絞った小さな形が基本" }, ask: "どこまで絞る？ → 中央の一言の「1つだけ」", focus: "中央の「1つだけ」" }), {
   statement: "最初の機能は、1つだけ。",
   key: "1つだけ",
 });
@@ -61,21 +71,21 @@ const compare = (s, heads, left, right) => {
   });
   d.arrowR(s, M + PW + 0.08, PY + PH / 2 - 0.17, G - 0.16, 0.34);
 };
-// 伝えたいこと：小さく作ると早く直せる／持ち帰る1つ：1週目に人が試す／支える情報：左右で同じ段
+// 伝えたいこと：小さく作ると早く直せる／持ち帰る1つ：初週に人が試す／支える情報：左右で同じ段
 {
-  const s = d.base("機能の数", "作る機能の数を絞れば、早い時期から人の感想で改善が可能。", { so: { 示唆: "早い時期から人の感想で改善が可能" }, ask: "大きく作ると？ → 左の列の3か月と赤枠", focus: "右の「1週目に人が試す」の箱" });
+  const s = d.base("機能の数", "作る機能の数を絞れば、初週に人が試し、感想で改善が可能。", { answers: QS[0], so: { 示唆: "初週に人が試し、感想で改善が可能" }, ask: "大きく作ると？ → 左の列の3か月と赤枠", focus: "右の「初週に人が試す」の箱" });
   compare(s, ["全部入りで作り始める", "機能1つで作り始める"],
     [{ text: "機能を10個考える" }, { text: "3か月作り続ける" }, { text: "試す機会が無い", empty: true }, { text: "使われない機能が残る", bad: true }],
-    [{ text: "機能を1つ選ぶ" }, { text: "数日で作る" }, { text: "1週目に人が試す", on: true }, { text: "感想を聞いて直す" }]);
+    [{ text: "機能を1つ選ぶ" }, { text: "数日で作る" }, { text: "初週に人が試す", on: true }, { text: "感想を聞いて直す" }]);
 }
 
 // ===== 2. アプリの仕組み：3つの部品と、操作の流れ =====
 // 伝えたいこと：画面・サーバー・データの3つ／持ち帰る1つ：サーバー／支える情報：操作と結果の流れ
 d.setChapter(2);
 {
-  const s = d.base("アプリの仕組み", "アプリは、画面の操作をサーバーが処理し、データベースに保存。動かない時は、この順に原因を確認。", { so: { 次の行動: "動かない時は、この順に原因を確認" }, ask: "結果はどう戻る？ → 図の下の「表示」の線", focus: "「サーバー」の札" });
+  const s = d.base("アプリの仕組み", "アプリは、画面の操作をサーバーが処理し、データベースに保存。動かない時は、この順に原因を確認。", { answers: QS[1], so: { 次の行動: "動かない時は、この順に原因を確認" }, ask: "結果はどう戻る？ → 図の下の「表示」の線", focus: "「サーバー」の札" });
   d.archDiagram(s, {
-    cols: 4, rows: 3, tile: 0.72,
+    cols: 4, rows: 3, iconSize: 0.6,
     groups: [
       { id: "near", name: "手元", icon: "smartphone", c: [0, 1], r: [0, 2], style: "fill" },
       { id: "far", name: "インターネットの先", icon: "cloud", c: [2, 3], r: [0, 2], style: "fill" },
@@ -99,7 +109,7 @@ d.setChapter(2);
 // 伝えたいこと：描いてから作り、人に試してもらう／持ち帰る1つ：3枚と3人／支える情報：工程の名前
 d.setChapter(3);
 {
-  const s = d.base("作る順番", "パソコンを開く前に画面を3枚描く順番。公開の前には、3人の試用が必須。", { so: { 条件: "公開の前には、3人の試用が必須" }, ask: "最初は何？ → 図の1番目の「困りごとを決める」", focus: "「画面を描く」の段階の「3枚」" });
+  const s = d.base("作る順番", "パソコンを開く前に画面を3枚描く順番。公開の前には、3人の試用が必須。", { answers: QS[2], so: { 条件: "公開の前には、3人の試用が必須" }, ask: "最初は何？ → 図の1番目の「困りごとを決める」", focus: "「画面を描く」の段階の「3枚」" });
   d.roadmap(s, {
     stages: [
       { name: "困りごとを決める", when: "1日目", icon: "search" },
@@ -116,22 +126,25 @@ d.setChapter(3);
 d.setChapter(4);
 // 伝えたいこと：困りごとは短い1文／持ち帰る1つ：持ち物を忘れる／支える情報：誰が・いつ
 {
-  const s = d.base("解く困りごと", "作る前に、解く困りごとを「誰がいつ何に困る」の短い文で決定。", { so: { 次の行動: "解く困りごとを「誰がいつ何に困る」の短い文で決定" }, ask: "何を作る？ → 図の下の解く機能", focus: "赤い「持ち物を忘れる」" });
-  const G = 0.3, w = (BW - G * 2) / 3, y = 2.45, h = 1.75;
-  [["誰が", "小学生の親が"], ["いつ", "朝の出がけに"], ["何に困る", "持ち物を忘れる"]].forEach(([head, text], i) => {
-    const x = M + i * (w + G), bad = i === 2;
-    T(s, head, { x, y, w, h: 0.4, fontSize: FS.body, bold: true, color: C.soft, align: "center", valign: "middle", wrap: false });
-    rect(s, x, y + 0.5, w, h - 0.5, bad ? C.white : TINT, bad ? { color: C.accent, width: 2 } : undefined);
-    T(s, text, { x, y: y + 0.5, w, h: h - 0.5, fontSize: bad ? 32 : 24, bold: true, color: bad ? C.accent : C.ink, align: "center", valign: "middle", wrap: false });
+  const s = d.base("解く困りごと", "作る前に、解く困りごとを「誰がいつ何に困る」の短い文で決定。", { answers: QS[2], so: { 次の行動: "解く困りごとを「誰がいつ何に困る」の短い文で決定" }, ask: "何を作る？ → 図の下の解く機能", focus: "上の段の「誰がいつ何に困る」の1文" });
+  // 困りごとは1つの文として、続けて大きく書く。3つの部品は箱に分けず（カードの横並びにしない）、語の下の線と名前で示す
+  // 強調の色・赤は使わない（3つの部品は同格。どれか1つを名指しする理由が無い。決まり31）
+  const parts = [["誰が", "小学生の親が"], ["いつ", "朝の出がけに"], ["何に困る", "持ち物を忘れる"]], FSZ = 36, GAPW = 0.35;
+  const ws = parts.map(([, t]) => d.textW(t, FSZ) + 0.1), total = ws.reduce((a, b) => a + b, 0) + GAPW * (parts.length - 1);
+  let x = (W - total) / 2; const y = 2.35;
+  parts.forEach(([head, text], i) => {
+    T(s, text, { x, y, w: ws[i], h: 0.8, fontSize: FSZ, bold: true, color: C.ink, align: "center", valign: "middle", wrap: false });
+    d.segLine(s, x + 0.05, y + 0.86, x + ws[i] - 0.05, y + 0.86, { color: C.gray, width: 2 });
+    T(s, head, { x, y: y + 0.96, w: ws[i], h: 0.4, fontSize: FS.body, color: C.soft, align: "center", valign: "middle", wrap: false });
+    x += ws[i] + GAPW;
   });
-  d.PT(s, "d", W / 2 - 0.2, 4.55, 0.4, 0.28, C.gray);
-  T(s, "解く機能", { x: M, y: 5.0, w: BW, h: 0.4, fontSize: FS.body, bold: true, color: C.soft, align: "center", valign: "middle", wrap: false });
-  rect(s, M + 2.4, 5.48, BW - 4.8, 0.95, TINT_STRONG);
-  T(s, "出かける前に、持ち物を確認する", { x: M + 2.4, y: 5.48, w: BW - 4.8, h: 0.95, fontSize: 24, bold: true, align: "center", valign: "middle", wrap: false });
+  d.PT(s, "d", W / 2 - 0.2, 4.4, 0.4, 0.28, C.gray);
+  T(s, "解く機能", { x: M, y: 4.9, w: BW, h: 0.4, fontSize: FS.body, color: C.soft, align: "center", valign: "middle", wrap: false });
+  T(s, "出かける前に、持ち物を確認する", { x: M, y: 5.4, w: BW, h: 1.0, fontSize: 28, bold: true, color: C.ink, align: "center", valign: "middle", wrap: false });
 }
 // 伝えたいこと：画面は少なく描く／持ち帰る1つ：3枚／支える情報：各画面の中身
 {
-  const s = d.base("紙に描く画面", "最初に描くのは、一覧と追加と確認の3枚。これ以外の画面は後回し。", { so: { 結論: "これ以外の画面は後回し" }, ask: "何を描く？ → 図の各画面の並ぶ物", focus: "右の「3枚」" });
+  const s = d.base("紙に描く画面", "最初に描くのは、一覧と追加と確認の3枚。これ以外の画面は後回し。", { answers: QS[2], so: { 結論: "これ以外の画面は後回し" }, ask: "何を描く？ → 図の各画面の並ぶ物", focus: "右の「3枚」" });
   const PW = 2.65, PH = 4.3, y = 2.2, G = 0.55;
   const phone = (i, name, rows, button) => {
     const x = M + i * (PW + G);
@@ -156,14 +169,14 @@ d.setChapter(4);
 }
 // 伝えたいこと：画面ごとに具体的に頼む／持ち帰る1つ：右の頼み方／支える情報：結果の違い
 {
-  const s = d.base("AIへの頼み方", "AIには、画面ごとに並べる物と動きを伝える頼み方が基本。", { so: { 結論: "画面ごとに並べる物と動きを伝える頼み方が基本" }, ask: "どう書く？ → 右の列の頼む文の例", focus: "右の頼む文の箱" });
+  const s = d.base("AIへの頼み方", "AIには、画面ごとに並べる物と動きを伝える頼み方が基本。", { answers: QS[2], so: { 結論: "画面ごとに並べる物と動きを伝える頼み方が基本" }, ask: "どう書く？ → 右の列の頼む文の例", focus: "右の頼む文の箱" });
   compare(s, ["まとめて頼む", "画面ごとに頼む"],
     [{ text: "「忘れ物をなくすアプリを作って」" }, { text: "並べる物と動きの指定なし", empty: true }, { text: "思った画面と違う物ができる", bad: true }],
     [{ text: "「持ち物の一覧の画面を作って」" }, { text: "「名前と印の欄を並べ、押すと灰色に」", on: true }, { text: "描いたとおりの画面ができる" }]);
 }
 // 伝えたいこと：作って終わりにしない／持ち帰る1つ：触ってもらう／支える情報：前後の工程
 {
-  const s = d.base("完成までの繰り返し", "使う人に触ってもらい、困った所を直す繰り返しで完成。", { so: { 結論: "困った所を直す繰り返しで完成" }, ask: "何回回す？ → 図の中央の3回", focus: "「触ってもらう」の区画" });
+  const s = d.base("完成までの繰り返し", "使う人に触ってもらい、困った所を直す繰り返しで完成。", { answers: QS[2], so: { 結論: "困った所を直す繰り返しで完成" }, ask: "何回回す？ → 図の中央の3回", focus: "「触ってもらう」の区画" });
   d.cycleDiagram(s, {
     steps: [
       { name: "作る", body: "画面を1枚" },
@@ -179,7 +192,7 @@ d.setChapter(4);
 // 伝えたいこと：詰め込みが最大のつまずき／持ち帰る1つ：45%／支える情報：ほかのつまずき
 d.setChapter(5);
 {
-  const s = d.base("つまずいた所", "過去の受講者のつまずきの最多は、機能の詰め込みで45%。演習で作る機能は、最小限に限定。", { so: { 次の行動: "演習で作る機能は、最小限に限定" }, ask: "誰の回答？ → 図の見出しの受講者60人", focus: "一番上の「機能の詰め込み」の45%" });
+  const s = d.base("つまずいた所", "過去の受講者のつまずきの最多は、機能の詰め込みで45%。演習で作る機能は、最小限に限定。", { answers: QS[3], so: { 次の行動: "演習で作る機能は、最小限に限定" }, ask: "誰の回答？ → 図の見出しの受講者60人", focus: "一番上の「機能の詰め込み」の45%" });
   d.figHead(s, "一番つまずいた所（過去の受講者60人、2026年度）");
   d.hBars(s, { y0: 2.7, fmt: v => v + "%", rows: [
     { label: "機能の詰め込み", value: 45, focusValue: true }, { label: "画面を描かずに作る", value: 25 },
@@ -191,7 +204,7 @@ d.setChapter(5);
 // 伝えたいこと：最後は人前で動かす／持ち帰る1つ：6番目の発表／支える情報：そこまでの手順
 d.setChapter(6);
 {
-  const s = d.base("演習の手順", "発表の前に、隣の人の試用と直しを1回通す手順が必須。", { so: { 条件: "隣の人の試用と直しを1回通す手順が必須" }, ask: "最初は何？ → 手順1の困りごとの文", focus: "6番目の「発表」の行" });
+  const s = d.base("演習の手順", "発表の前に、隣の人の試用と直しを1回通す手順が必須。", { answers: QS[4], so: { 条件: "隣の人の試用と直しを1回通す手順が必須" }, ask: "最初は何？ → 手順1の困りごとの文", focus: "4と5の「試用と直し」の2行（飛ばしやすい所）" });
   const rows = [
     "身近な困りごとを、短い文にする",
     "画面を紙に3枚描く",
@@ -202,12 +215,16 @@ d.setChapter(6);
   ];
   const y0 = 2.25, rh = 0.72;
   rows.forEach((t, i) => {
-    const y = y0 + i * rh, on = i === rows.length - 1;
-    if (on) rect(s, M, y + 0.05, BW, rh - 0.1, TINT_STRONG, { color: C.emph, width: 2 });
-    else segLine(s, M, y + rh, M + BW, y + rh, { color: C.line, width: 0.75 });
+    // 強調するのは、リードが名指しした「隣の人の試用と直し」（手順4・5）の1か所だけ。2行を1つの枠で囲み、右に理由を短く書く（決まり31）
+    const y = y0 + i * rh, on = i === 3 || i === 4;
+    if (i === 3) {
+      rect(s, M, y + 0.05, BW, rh * 2 - 0.1, TINT_STRONG, { color: C.emph, width: 2 });
+      T(s, "飛ばしやすい所", { x: M + BW - 2.6, y: y + 0.05, w: 2.45, h: rh * 2 - 0.1, fontSize: FS.body, bold: true, color: C.emph, align: "right", valign: "middle", wrap: false });
+    }
+    if (!on && i !== 2) segLine(s, M, y + rh, M + BW, y + rh, { color: C.line, width: 0.75 });
     s.addShape(pres.shapes.OVAL, { x: M + 0.21, y: y + rh / 2 - 0.24, w: 0.48, h: 0.48, fill: { color: on ? C.emph : C.soft }, line: { type: "none" } });
     T(s, String(i + 1), { x: M + 0.21, y: y + rh / 2 - 0.24, w: 0.48, h: 0.48, fontSize: 18, bold: true, color: C.white, align: "center", valign: "middle", wrap: false });
-    T(s, t, { x: M + 0.95, y, w: BW - 1.1, h: rh, fontSize: on ? 24 : FS.block, bold: on, valign: "middle", wrap: false });
+    T(s, t, { x: M + 0.95, y, w: BW - 3.8, h: rh, fontSize: FS.block, bold: on, valign: "middle", wrap: false });
   });
 }
 

@@ -25,7 +25,15 @@ const { createDeck } = require("./deck-parts");
 const OUT = path.resolve(process.argv[2] || path.join(__dirname, "sample-map.pptx"));
 const CHECK = process.env.ECHO_CHECK === "1"; // 1 にすると続きのページを前面なしで描く（figure_diff.py で図が動いていないかを確かめる用）
 const pres = new pptxgen();
+// 資料の目的（読み手が読後にできること）と、読み手の問い。各ページの base の answers に、そのページが答える問いを書く
+const QS = [
+  "当社の製品は、どこを狙うか",
+  "利用者は、なぜ離れるか",
+  "AI基盤で、何ができるか",
+];
 const d = createDeck(pres, {
+  purpose: "製品の担当者が、狙う位置と定着の対策（回答の出典の表示）、AI基盤の進め方を決められる",
+  questions: QS,
   audience: "insider", // 聞き手の前提（決まり24）。見本は部品の使い方を見せるので、前提を共有済みとして描く
   title: "社内のAI活用の進め方",
   theme: "blue",
@@ -64,13 +72,13 @@ const MAP = {
 // 地は本文の領域いっぱいに取る。円の大きさの意味は地の中の左下に書く（右に凡例の欄を作らない）
 const pos = d.series((s, x) => d.matrix2x2(s, { ...MAP, ...x }), { check: CHECK });
 {
-  const { s, r } = pos.page({ title: "製品の位置づけ", lead: "当社（利用12社）の狙いは、他社がいない「業務を任せられて当日使える」製品。論点は、空白の理由。", so: { 結論: "他社がいない「業務を任せられて当日使える」製品", 論点: "論点は、空白の理由" }, answer: "製品の位置づけ", ask: "本当に他社がいない？ → 図の右上の空白地帯", focus: "当社の点（12社）と右上への矢印" });
+  const { s, r } = pos.page({ title: "製品の位置づけ", answers: QS[0], lead: "当社（利用12社）の狙いは、他社がいない「業務を任せられて当日使える」製品。論点は、空白の理由。", so: { 結論: "他社がいない「業務を任せられて当日使える」製品", 論点: "論点は、空白の理由" }, answer: "製品の位置づけ", ask: "本当に他社がいない？ → 図の右上の空白地帯", focus: "当社の点（12社）と右上への矢印" });
   const [px, py] = r.pt(7);
   d.focusValue(s, "12社", { x: px - 1.0, y: py - 0.68, w: 1.4, align: "center" });
 }
 {
   const { s, r } = pos.page({
-    title: "製品の位置づけ",
+    title: "製品の位置づけ", answers: QS[0],
     lead: "業務まで任せられる3社の導入は、3か月以上。当日の利用には、手順の登録の省略が必要。", so: { 示唆: "当日の利用には、手順の登録の省略が必要" }, ask: "どの3社？ → 図の左上（A社・D社・G社）", focus: "左上の象限の3社（A社・D社・G社）",
     spot: r => r.quad(0),
     // 箱は左下の象限の空き（F社の右）に置き、引き出し線は垂直に D社の円の下を指す
@@ -95,42 +103,42 @@ const drawFunnel = (s, x) => {
   return r;
 };
 const fun = d.series(drawFunnel, { check: CHECK });
-fun.page({ title: "利用者の離脱", lead: "2週目の利用で、480人のうち270人が離脱。定着の対策は、初めての質問の直後に集中。", so: { 次の行動: "定着の対策は、初めての質問の直後に集中" }, ask: "何人が残る？ → 図の2週目利用 210人", focus: "2週目の手前で離れる人数（−270人）と率（44%）" });
+fun.page({ title: "利用者の離脱", answers: QS[1], lead: "2週目の利用で、480人のうち270人が離脱。定着の対策は、初めての質問の直後に集中。", so: { 次の行動: "定着の対策は、初めての質問の直後に集中" }, ask: "何人が残る？ → 図の2週目利用 210人", focus: "2週目の手前で離れる人数（−270人）と率（44%）" });
 fun.page({
-  title: "利用をやめた理由",
+  title: "利用をやめた理由", answers: QS[1],
   lead: "離れた理由は、回答の根拠が分からないこと。回答への出典の表示が必要。", so: { 次の行動: "回答への出典の表示が必要" }, ask: "根拠が無いと何が困る？ → 吹き出し（確認し直す手間）", focus: "2週目の手前で離れる人数（−270人）",
   // 見る所：離れる段の前後（段・人数・率）と、見る所の値だけを元の濃さで残す
   // 残すのは、2つの段と、見る所の率だけ（parts）。上下を段の境にそろえ、隣の段の字や率を途中で切らない
   spot: r => { const a = r.band(2), b = r.band(3), [cx, cy] = r.conv(2); return { parts: [{ x: 0.15, y: a.y, w: a.x + a.w - 0.13, h: b.y + b.h - a.y }, { x: cx - 0.65, y: cy - 0.22, w: 1.3, h: 0.44 }] }; },
   // 箱は、離れる段の定義のセル2つ（薄くしたもの）をちょうど覆い、引き出し線は水平に率の赤枠を指す
-  box: r => { const c2 = r.cell(0, 2), c3 = r.cell(0, 3), [cx, cy] = r.conv(2); return { x: c2.x, y: c2.y, w: c2.w, h: c3.y + c3.h - c2.y, head: "回答の根拠が分からない", body: "出典が出ず、確認し直す手間がかかる。", from: [c2.x, cy], to: [cx + 0.62, cy] }; },
+  box: r => { const c2 = r.cell(0, 2), c3 = r.cell(0, 3), [cx, cy] = r.conv(2); return { x: c2.x, y: c2.y, w: c2.w, h: c3.y + c3.h - c2.y, tone: "plain", head: "回答の根拠が分からない", body: "出典が出ず、確認し直す手間がかかる。", from: [c2.x, cy], to: [cx + 0.62, cy] }; },
 });
 
 // ===== 3. 基盤の構成（仕組み）：アイコンのノード、まとまりの領域、鉤の矢印 =====
 // 格子は 5列 × 3行。左から 利用者 → 社内で使う道具 → 社内のAI基盤 → 外部のAI。格子は本文の領域いっぱいに取り、箱の場所を空けておかない
-// 名前が大きいので、札を小さくし（tile）、行を 0.24・1.19・2.14 に置く
+// AWS の構成図のように、アイコンを主役に大きく（0.56）、名前は下に控えめに。まとまりは枠の角に絵と名前。行は 0.3・1.22・2.14 に置く
 d.setChapter(3);
 const ARCH = {
-  cols: 5, rows: 3, tile: 0.48,
+  cols: 5, rows: 3, iconSize: 0.56,
   groups: [
-    { id: "tools", name: "社内の道具", c: [1, 1], r: [-0.08, 2.18], style: "dash", inset: 0.18 }, // 枠の左右を内へ寄せて、利用者からの線のラベルが入る長さを取る（上下は r をずらして他のまとまりとそろえる）
+    { id: "tools", name: "社内の道具", icon: "building", c: [1, 1], r: [-0.08, 2.18], style: "line", inset: 0.18 }, // 枠の左右を内へ寄せて、利用者からの線のラベルが入る長さを取る（上下は r をずらして他のまとまりとそろえる）
     { id: "base", name: "社内のAI基盤", icon: "cloud", c: [2, 3], r: [0, 2.1], style: "fill" },
-    { id: "ai", name: "外部のAI", c: [4, 4], r: [0, 2.1], style: "dash" },
+    { id: "ai", name: "外部のAI", icon: "internet", c: [4, 4], r: [0, 2.1], style: "dash" },
   ],
   nodes: [
-    { id: "emp", c: 0, r: 0.24, icon: "users", name: "社員 800人" },
-    { id: "dev", c: 0, r: 1.19, icon: "laptop", name: "開発者 60人" },
-    { id: "chat", c: 1, r: 0.24, icon: "chat", name: "社内チャット" },
-    { id: "git", c: 1, r: 1.19, icon: "git-branch", name: "コード管理" },
+    { id: "emp", c: 0, r: 0.3, icon: "users", name: "社員 800人" },
+    { id: "dev", c: 0, r: 1.22, icon: "laptop", name: "開発者 60人" },
+    { id: "chat", c: 1, r: 0.3, icon: "chat", name: "社内チャット" },
+    { id: "git", c: 1, r: 1.22, icon: "git-branch", name: "コード管理" },
     { id: "folder", c: 1, r: 2.14, icon: "folder", name: "共有フォルダ" },
-    { id: "gw", c: 2, r: 0.24, icon: "gateway", name: "AIの入口", strong: true },
-    { id: "route", c: 3, r: 0.24, icon: "workflow", name: "AIの振り分け" },
-    { id: "log", c: 2, r: 1.19, icon: "database", name: "利用の記録" },
-    { id: "search", c: 3, r: 1.19, icon: "vector-search", name: "文書の検索" },
+    { id: "gw", c: 2, r: 0.3, icon: "gateway", name: "AIの入口", strong: true },
+    { id: "route", c: 3, r: 0.3, icon: "workflow", name: "AIの振り分け" },
+    { id: "log", c: 2, r: 1.22, icon: "database", name: "利用の記録" },
+    { id: "search", c: 3, r: 1.22, icon: "vector-search", name: "文書の検索" },
     { id: "ingest", c: 3, r: 2.14, icon: "function", name: "文書の取り込み" },
-    { id: "aiTalk", c: 4, r: 0.24, icon: "ai", name: "AI（日常の質問）" },
-    { id: "aiCode", c: 4, r: 1.19, icon: "code", name: "AI（コード・長文）" },
-    { id: "aiTable", c: 4, r: 2.14, icon: "spreadsheet", name: "AI（表・画像）" },
+    { id: "aiTalk", c: 4, r: 0.3, icon: "ai", name: "日常の質問のAI" },
+    { id: "aiCode", c: 4, r: 1.22, icon: "code", name: "コード・長文のAI" },
+    { id: "aiTable", c: 4, r: 2.14, icon: "spreadsheet", name: "表・画像のAI" },
   ],
   edges: [
     { from: "emp", to: "chat", label: "質問" },
@@ -148,12 +156,13 @@ const ARCH = {
   ],
 };
 const arch = d.series((s, x) => d.archDiagram(s, { ...ARCH, ...x }), { check: CHECK });
-arch.page({ lead: "1つの入口と3つのAIを分けた構成。AIの入れ替えは、社内の道具を変えずに対応可能。", so: { 示唆: "AIの入れ替えは、社内の道具を変えずに対応可能" }, ask: "どのAI？ → 図の外部のAI", focus: "AIの入口のノード（強調の枠）" });
+arch.page({ answers: QS[2], lead: "1つの入口と3つのAIを分けた構成。AIの入れ替えは、社内の道具を変えずに対応可能。", so: { 示唆: "AIの入れ替えは、社内の道具を変えずに対応可能" }, ask: "どのAI？ → 図の外部のAI", focus: "AIの入口のノード（強調の枠）" });
 arch.page({
+  answers: QS[2],
   lead: "共有フォルダの文書を毎晩、権限つきで取り込み。回答に根拠を示す手段として利用。", so: { 示唆: "回答に根拠を示す手段として利用" }, ask: "権限の無い文書は？ → 吹き出し（権限つきで取り込む）", focus: "文書の取り込みのノード",
   only: ["ingest"],
-  // 箱は薄くした上の段の上に置き、引き出し線は垂直に取り込みのノードの上辺を指す
-  box: r => { const n = r.node("ingest"), y = n.y - 1.0; return { x: n.cx - 1.55, y, w: 4.0, h: 0.6, head: "更新分を権限つきで取り込む", from: [n.cx, y + 0.6], to: [n.cx, n.y - 0.03] }; },
+  // 箱は取り込みのノードの左（共有フォルダとの間）に置き、引き出し線は水平にノードの左辺を指す（上の段はアイコンが大きく、箱を置く空きが無い）
+  box: r => { const n = r.node("ingest"), f = r.node("folder"), x = f.x + f.w + 0.3, w = n.x - 0.3 - x, y = n.cy - 0.3; return { x, y, w, h: 0.6, head: "権限つきで取り込む", from: [x + w, n.cy], to: [n.x - 0.03, n.cy] }; },
 });
 
 d.finalize(OUT);
