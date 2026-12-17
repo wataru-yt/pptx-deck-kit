@@ -5,23 +5,16 @@ const assets = process.env.ASSETS || path.join(__dirname, "..", "plugins", "pptx
 const pptxgen = require("pptxgenjs");
 const { createDeck } = require(path.join(assets, "deck-parts"));
 const pres = new pptxgen();
-const d = createDeck(pres, { audience: "insider", title: "部品の確認", footerText: "部品の確認", theme: process.env.THEME || "blue", themeFiles: false, nav: [{ name: "骨格", ch: 1 }, { name: "文章", ch: 2 }, { name: "図", ch: 3 }] });
+const d = createDeck(pres, { audience: "insider", title: "部品の確認", footerText: "部品の確認", theme: process.env.THEME || "blue", themeFiles: false, nav: [{ name: "骨格", ch: 1 }, { name: "図", ch: 2 }] });
 const page = (t, lead = "部品の見え方を確かめるページ。") => d.base(t, lead, { focus: false });
 
 d.chapter("01", "章扉の例");
 d.divider("区切りページの例");
-d.agenda([{ no: "1", head: "本編", items: [{ no: "1", title: "骨格の部品", key: "a" }, { no: "2", title: "文章の部品", key: "b" }] }, { no: "2", head: "付録", items: [{ no: "A", title: "図の部品", key: "c" }] }]);
 
-let s = page("箇条書きと小部品");
-d.mark("a");
-d.bullets(s, [{ head: "小見出し", items: ["1つ目の項目の文", "2つ目の項目の文"] }, "見出しの無い項目"], { w: 6 });
+let s = page("小部品");
 d.arrowR(s, 7, 2.5); d.numDot(s, 1, 8, 2.5); d.redDot(s, 2, 9, 2.65); d.person(s, 10, 2.4); ["◎", "○", "△", "×"].forEach((m, i) => d.evalMark(s, 10.6 + i * 0.5, 2.65, m, 0.3)); d.PT(s, "r", 12.8, 2.53, 0.18, 0.24);
 d.arrowSeg(s, 7, 4.3, 9, 4.3); d.polyArrow(s, [[9.4, 4.3], [10.4, 4.3], [10.4, 4.9]]);
 d.source(s, "出典：社内の調査（2026年）");
-
-s = page("要点", "要点は3つ。説明の行は付けない。");
-d.mark("b");
-d.points(s, [{ head: "待ちが長いのは確認の工程で、約5日" }, { head: "原因は週2回のまとめ処理" }, { head: "当日の確認に切り替える" }]);
 
 s = page("主体と矢印");
 d.mark("c");
@@ -32,9 +25,8 @@ const YEARS = ["2023年度", "2024年度", "2025年度", "2026年度"];
 const under = (s2, o = {}) => d.colBars(s2, { cats: YEARS, series: [{ name: "売上", color: d.C.bar, values: [86, 97, 108, 120] }], focus: [[0, 3]], fmt: v => String(v), ...o });
 
 s = page("根拠のページ番号", "売上は4年で86億円から120億円へ増加。");
-d.mark("c2");
 under(s, { y0: 2.95 });
-d.ref(s, "b", { x: 0.6, y: 2.45, w: 1.7, prefix: "根拠 " });
+d.ref(s, "c", { x: 0.6, y: 2.45, w: 1.7, prefix: "根拠 " });
 
 s = page("日程と吹き出し");
 const tl = d.timeline("2026.04", "2026.09", { x0: 3, x1: 12.6 });

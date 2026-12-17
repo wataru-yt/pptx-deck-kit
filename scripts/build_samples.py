@@ -38,15 +38,14 @@ DARK = REPO / "scripts/dark-theme.json"
 
 SAMPLES = ["showcase", "flow", "map", "diagrams", "charts", "proposal", "training", "analysis"]
 # README の紹介画像。(見本, ページ)
-SHOWCASE = [("showcase", 3), ("charts", 33), ("flow", 9), ("map", 5), ("map", 7), ("diagrams", 6)]
-THEME_PAGES = [1, 5, 7]  # sample-showcase のページ
+SHOWCASE = [("showcase", 2), ("charts", 32), ("flow", 8), ("map", 4), ("map", 6), ("diagrams", 4)]
+THEME_PAGES = [1, 4, 6]  # sample-showcase のページ
 
 # 部品の一覧。(まとまり, [(名前, 説明, 注)])
 PARTS = [
-    ("骨格", [("cover", "表紙"), ("agendaPage", "アジェンダ"), ("agenda", "目次"), ("chapter", "章扉"), ("divider", "区切りのページ"),
-             ("base", "本文のページ（タイトルとリード）"), ("source", "出典の1行")]),
-    ("文章と結論", [("concept", "コンセプト（価値を一目で）"), ("points", "要点"), ("bullets", "箇条書き"),
-                  ("focusValue", "見る所の大きな値"), ("figHead", "図の見出し")]),
+    ("骨格", [("cover", "表紙"), ("chapter", "章扉"), ("divider", "区切りのページ"),
+             ("base", "本文のページ（タイトルとリード）"), ("source", "出典の1行"),
+             ("focusValue", "見る所の大きな値"), ("figHead", "図の見出し")]),
     ("表と比較", [("compareTable", "比較の表"), ("metricBars", "指標ごとの棒"), ("raciTable", "役割の分担（RACI）"), ("evalMark", "評価の記号（◎○△×）"),
                 ("heatmap", "ヒートマップ")]),
     ("計画と時系列", [("roadmap", "段階の道"), ("projectGantt", "プロジェクトのガント"), ("timeline", "時間の軸"), ("drawGantt", "経緯のガント"),
@@ -67,7 +66,7 @@ PARTS = [
               ("polyArrow", "折れ線の矢印"), ("numDot", "番号の丸"), ("redDot", "赤の番号丸"), ("ref", "根拠のページ番号")]),
 ]
 # 一覧に入れないもの（色・寸法の定数、下ごしらえの関数、削除した部品）
-NOT_PARTS = set("smallMultiples kpiTiles blockTable journeyMap decisionPage summary stickyBoard harvey C TINT TINT_STRONG BA_BG CAT CAT_ALT FS FS_DISPLAY GAP PAD W H M BW BODY BOTTOM FH Y F FHEAD FNUM LEAD_FS theme PAGE "
+NOT_PARTS = set("smallMultiples kpiTiles blockTable journeyMap decisionPage summary stickyBoard agenda agendaPage points bullets concept harvey C TINT TINT_STRONG BA_BG CAT CAT_ALT FS FS_DISPLAY GAP PAD W H M BW BODY BOTTOM FH Y F FHEAD FNUM LEAD_FS theme PAGE "
                 "setChapter mark later T hline segLine rect link leadBreak textW lineCount FOCUS_FS FOCUS_LW iconPath fmtNum finalize page dumbbell".split())
 
 

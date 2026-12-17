@@ -26,8 +26,8 @@ description: pptxgenjsのbuild.jsでPowerPoint資料（.pptx）を生成・管�
 ### A. 新しく作る
 
 1. 見せ方は `pptx-deck-design` スキルの `assets/deck-parts.js` と、題材に近い見本（`assets/sample-*.js`）を作業フォルダ（例: `.claude/scripts/<資料名>/`）へコピーして始める。
-2. `OUT`、`LINK`（資料内リンク）、`MINI`・`AGENDA`（ミニ目次・目次）、スライドを書く。ページ番号は `PAGE.キー = page` で記録し、目次は最後に描く（ページ追加で番号がずれない）。見せ方の部品は `deck-parts.js` の `createDeck` を使う（`pptx-deck-design` の SKILL.md）。
-   - `pptx-deck-design` の部品（`deck-parts.js`）で作る資料では、章立ては `createDeck` の `nav` に1回だけ書き、アジェンダは `agendaPage`、ページの名前は `base` の `key` で付ける。`MINI`・`AGENDA`・`PAGE.キー` は書かない
+2. `OUT`、`LINK`（資料内リンク）、スライドを書く。ページ番号は `PAGE.キー = page` で記録し、番号を使う所は最後に描く（ページ追加で番号がずれない）。見せ方の部品は `deck-parts.js` の `createDeck` を使う（`pptx-deck-design` の SKILL.md）。
+   - `pptx-deck-design` の部品（`deck-parts.js`）で作る資料では、章立ては `createDeck` の `nav` に1回だけ書き、ページの名前は `base` の `key` で付ける。`PAGE.キー` は書かない
 3. 一時フォルダへ出力して確認し、ユーザーの指示があれば本番へ出す。`deck-parts.js` は、書き出しの最後に `[警告の合計] N件` を出す。**警告が 0 件になるまで直して書き出し直してから返事をする。直せない警告は、ページと理由を返事に書く。**
 
 ### B. pptx が先に直されている（build.js を追いつかせる）
@@ -42,7 +42,7 @@ description: pptxgenjsのbuild.jsでPowerPoint資料（.pptx）を生成・管�
    差分は「左のみ（build.js の出力）」「右のみ（現行 pptx）」で出る。右のみの図形が build.js に足すべきもの。
 3. 差分の種類ごとに build.js を直す。
    - 文言・数値・色・座標が違う → 該当スライドのコードを直す。
-   - ページが増えた・消えた → スライドのブロックを足す・消す。ページ番号やミニ目次は自動で変わる。
+   - ページが増えた・消えた → スライドのブロックを足す・消す。ページ番号や章ナビは自動で変わる。
    - 図形が現行にだけある → 同じ座標・書式で足す。繰り返しの形は関数にする（図の座標系、ラベルなど）。
    - グラフの値・色・点ごとの透明度が違う → `pptx_inventory.py` の `chart` 行を見て揃える。点ごとの透明度は書き出し後に XML へ足す（`references/pptxgenjs-notes.md`）。
 4. 差分が「座標の0.005インチ未満」「空の段落」「図形名」だけになるまで繰り返す。これらは PowerPoint の再保存で出る揺れで、直さなくてよい。

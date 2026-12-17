@@ -1,5 +1,5 @@
-// sample-charts.js : 王道のグラフを1種類1ページで描く見本（31種・33ページ。内容はすべて架空）。一覧と選び方は references/charts.md
-//   ページ：P.2〜7 構成比、P.8〜15 比較、P.16〜17 増減の分解、P.18〜24 推移、P.25〜31 分布・関係、P.32〜33 市場規模
+// sample-charts.js : 王道のグラフを1種類1ページで描く見本（30種・34ページ。内容はすべて架空）。一覧と選び方は references/charts.md
+//   ページ：P.2〜7 構成比、P.8〜14 比較、P.15〜16 増減の分解、P.17〜23 推移、P.24〜30 分布・関係、P.31〜32 市場規模、P.33〜34 棒が2本のとき
 //   スモールマルチプルと KPI の数値タイルは、見本から外した（同じデータを区分ごとに小さく並べる見せ方・カードの並びは、意味をなさないため）
 // 実行: NODE_PATH=<pptxgenjs と jszip の入った node_modules> node sample-charts.js <出力先.pptx>
 //
@@ -58,7 +58,6 @@ const focusSeg = (s, x, y, w, h) => d.rect(s, x, y, w, h, C.emph, { color: C.whi
 const dot = (s, cx, cy, dd, color) => s.addShape(pres.shapes.OVAL, { x: cx - dd / 2, y: cy - dd / 2, w: dd, h: dd, fill: { color }, line: { color: C.white, width: 1 } });
 
 d.cover({ title: "王道のグラフの見本", date: "2026年11月" });
-d.agendaPage();
 
 // ===== 1. 構成比 =====
 d.setChapter(1);

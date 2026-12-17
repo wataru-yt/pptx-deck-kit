@@ -544,6 +544,7 @@ def role_of(name):
     return name if name.startswith("dk:") else None
 
 
+# 目次のページの部品は 0.8.0 で削除した。dk:agenda の図形は、0.7.0 までに作った資料を移すために読む
 def agenda_body(layout):
     return next(iter(sorted(layout_phs(layout, "body", "obj"), key=lambda p: -p.width * p.height)), None)
 
