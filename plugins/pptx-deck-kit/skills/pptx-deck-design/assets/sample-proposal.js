@@ -45,8 +45,6 @@ const d = createDeck(pres, {
 });
 const { C, M, W, BW, FS, T, TINT, TINT_STRONG, rect, segLine } = d;
 
-d.cover({ kicker: "企画書", title: "カフェの朝の新メニュー", sub: "通勤客に3分で渡す朝食の試験販売", date: "2026年11月", affil: "株式会社ABC　駅前店" });
-
 // ===== 1. 朝の客数 =====
 // 伝えたいこと：朝の客が少ない／持ち帰る1つ：42人／支える情報：昼の150人
 d.setChapter(1);

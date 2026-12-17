@@ -550,10 +550,14 @@ def agenda_body(layout):
 
 
 def kind_of(slide):
+    """ページの種類：図形の名前（dk:cover:title など）→ スライドの名前（build.js の d.blank の種類。dk:cover:1 など）の順に見る"""
     names = [s.name for s in slide.shapes]
     for prefix, kind in (("dk:cover:", "cover"), ("dk:chapter:", "chapter"), ("dk:divider:", "chapter"), ("dk:agenda:", "agenda")):
         if any(n.startswith(prefix) for n in names):
             return kind
+    m = re.match(r"dk:(cover|chapter|divider):", slide.element.find(qn("p:cSld")).get("name") or "")
+    if m:
+        return "cover" if m.group(1) == "cover" else "chapter"
     if not any(n not in ("dk:pageno", "dk:footer", "dk:conf") for n in names):
         return "back"  # 文字も図も無いページ（裏表紙・締めの絵）
     return "content"
@@ -752,6 +756,8 @@ class Builder:
         for sh in s.shapes:
             if role_of(sh.name) and sh.has_text_frame:
                 shapes.setdefault(sh.name, []).append(sh)
+        if kind in ("cover", "chapter") and not any(re.match(r"dk:(cover|chapter|divider):", n) for n in shapes):
+            self.say(page, "%sの文字に名前（objectName: dk:%s:title など）が無いので、型の欄に入れず、描いた位置のまま置いた" % ("表紙" if kind == "cover" else "章扉", kind))
         if kind == "cover":
             used = self.cover(page, new, layout, shapes)
         elif kind == "chapter":

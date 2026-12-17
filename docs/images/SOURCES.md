@@ -2,9 +2,9 @@
 
 このファイルは `scripts/build_samples.py` が書く。手で直さない。
 
-- プラグインの版: 0.8.0
+- プラグインの版: 0.9.0
 - 作り直した日: 2026-12-17
-- 中身の指紋: 8f7d06561e80c3e9
+- 中身の指紋: f276e1cbb2d075ec
 - 画像の描画: LibreOffice 26.8.3.1（PowerPoint の表示とは、細部が違うことがある）
 - 画像の作り直しに生成 AI は使わない（node で pptx を作り、描画ソフトで画像にする）
 - 内容は架空
@@ -13,10 +13,10 @@
 
 | 画像 | もとにしたページ |
 |---|---|
-| `showcase.png` | `sample-showcase.js` の 2 ページ、`sample-charts.js` の 32 ページ、`sample-flow.js` の 8 ページ、`sample-map.js` の 4 ページ、`sample-map.js` の 6 ページ、`sample-diagrams.js` の 4 ページ |
-| `theme-before.png` | `sample-showcase.js` の 1・4・6 ページ |
+| `showcase.png` | `sample-showcase.js` の 1 ページ、`sample-charts.js` の 31 ページ、`sample-flow.js` の 7 ページ、`sample-map.js` の 3 ページ、`sample-map.js` の 5 ページ、`sample-diagrams.js` の 3 ページ |
+| `theme-before.png` | `sample-showcase.js` の 1・3・5 ページ |
 | `theme-after.png` | 同じページに `docs/example-theme/theme.json` を当てたもの |
-| `theme-preview.png` | `theme_preview.js` の4ページ（`docs/example-theme/theme.json`） |
+| `theme-preview.png` | `theme_preview.js` の2ページ（`docs/example-theme/theme.json`） |
 
 ## 見本と部品の作成・修正に使った AI のモデル
 
@@ -32,6 +32,7 @@ Claude Code で作成・修正した。コミットの `Co-Authored-By` の記�
 | `sample-proposal.js` | Claude Sonnet 5.5、Claude Opus 5.5 |
 | `sample-training.js` | Claude Sonnet 5.5、Claude Opus 5.5 |
 | `sample-analysis.js` | Claude Sonnet 5.5、Claude Opus 5.5 |
+| `sample-visual.js` | Claude Opus 5.5 |
 | `theme_preview.js` | Claude Opus 5.5、Claude Sonnet 5.5 |
 | `deck-parts.js` | Claude Opus 5.5、Claude Sonnet 5.5、Claude Fable 5.2 |
 | `into_template.py` | Claude Sonnet 5.5、Claude Opus 5.5 |

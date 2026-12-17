@@ -1,5 +1,5 @@
-// sample-charts.js : 王道のグラフを1種類1ページで描く見本（30種・34ページ。内容はすべて架空）。一覧と選び方は references/charts.md
-//   ページ：P.2〜7 構成比、P.8〜14 比較、P.15〜16 増減の分解、P.17〜23 推移、P.24〜30 分布・関係、P.31〜32 市場規模、P.33〜34 棒が2本のとき
+// sample-charts.js : 王道のグラフを1種類1ページで描く見本（30種・33ページ。内容はすべて架空）。一覧と選び方は references/charts.md
+//   ページ：P.1〜6 構成比、P.7〜13 比較、P.14〜15 増減の分解、P.16〜22 推移、P.23〜29 分布・関係、P.30〜31 市場規模、P.32〜33 棒が2本のとき
 //   スモールマルチプルと KPI の数値タイルは、見本から外した（同じデータを区分ごとに小さく並べる見せ方・カードの並びは、意味をなさないため）
 // 実行: NODE_PATH=<pptxgenjs と jszip の入った node_modules> node sample-charts.js <出力先.pptx>
 //
@@ -56,8 +56,6 @@ const MONTHS = ["4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月"
 // 見る所の区画を、強調の色で上から塗る（区画の境の白い線も部品と同じにする）
 const focusSeg = (s, x, y, w, h) => d.rect(s, x, y, w, h, C.emph, { color: C.white, width: 0.75 });
 const dot = (s, cx, cy, dd, color) => s.addShape(pres.shapes.OVAL, { x: cx - dd / 2, y: cy - dd / 2, w: dd, h: dd, fill: { color }, line: { color: C.white, width: 1 } });
-
-d.cover({ title: "王道のグラフの見本", date: "2026年11月" });
 
 // ===== 1. 構成比 =====
 d.setChapter(1);

@@ -36,16 +36,15 @@ BUILD = REPO / "build"
 EXAMPLE = REPO / "docs/example-theme/theme.json"
 DARK = REPO / "scripts/dark-theme.json"
 
-SAMPLES = ["showcase", "flow", "map", "diagrams", "charts", "proposal", "training", "analysis"]
+SAMPLES = ["showcase", "flow", "map", "diagrams", "charts", "proposal", "training", "analysis", "visual"]
 # README の紹介画像。(見本, ページ)
-SHOWCASE = [("showcase", 2), ("charts", 32), ("flow", 8), ("map", 4), ("map", 6), ("diagrams", 4)]
-THEME_PAGES = [1, 4, 6]  # sample-showcase のページ
+SHOWCASE = [("showcase", 1), ("charts", 31), ("flow", 7), ("map", 3), ("map", 5), ("diagrams", 3)]
+THEME_PAGES = [1, 3, 5]  # sample-showcase のページ（指標の分解・指標ごとの棒・段階の道。色の違いとフッターが分かる本文のページ）
 
 # 部品の一覧。(まとまり, [(名前, 説明, 注)])
 PARTS = [
-    ("骨格", [("cover", "表紙"), ("chapter", "章扉"), ("divider", "区切りのページ"),
-             ("base", "本文のページ（タイトルとリード）"), ("source", "出典の1行"),
-             ("focusValue", "見る所の大きな値"), ("figHead", "図の見出し")]),
+    ("骨格", [("base", "本文のページ（タイトルとリード）"), ("source", "出典の1行"),
+             ("focusValue", "見る所の大きな値"), ("keyPoint", "要点の大きな文字（リードなし）"), ("figHead", "図の見出し")]),
     ("表と比較", [("compareTable", "比較の表"), ("metricBars", "指標ごとの棒"), ("raciTable", "役割の分担（RACI）"), ("evalMark", "評価の記号（◎○△×）"),
                 ("heatmap", "ヒートマップ")]),
     ("計画と時系列", [("roadmap", "段階の道"), ("projectGantt", "プロジェクトのガント"), ("timeline", "時間の軸"), ("drawGantt", "経緯のガント"),
@@ -66,7 +65,7 @@ PARTS = [
               ("polyArrow", "折れ線の矢印"), ("numDot", "番号の丸"), ("redDot", "赤の番号丸"), ("ref", "根拠のページ番号")]),
 ]
 # 一覧に入れないもの（色・寸法の定数、下ごしらえの関数、削除した部品）
-NOT_PARTS = set("smallMultiples kpiTiles blockTable journeyMap decisionPage summary stickyBoard agenda agendaPage points bullets concept harvey C TINT TINT_STRONG BA_BG CAT CAT_ALT FS FS_DISPLAY GAP PAD W H M BW BODY BOTTOM FH Y F FHEAD FNUM LEAD_FS theme PAGE "
+NOT_PARTS = set("blank cover chapter divider smallMultiples kpiTiles blockTable journeyMap decisionPage summary stickyBoard agenda agendaPage points bullets concept harvey C TINT TINT_STRONG BA_BG CAT CAT_ALT FS FS_DISPLAY GAP PAD W H M BW BODY BOTTOM FH Y F FHEAD FNUM LEAD_FS theme PAGE "
                 "setChapter mark later T hline segLine rect link leadBreak textW lineCount FOCUS_FS FOCUS_LW iconPath fmtNum finalize page dumbbell".split())
 
 
@@ -303,7 +302,7 @@ def main():
     grid([(light[d], p) for d, p in SHOWCASE], 3, (620, 348), 20, 20, (1940, 756), IMAGES / "showcase.png")
     grid([(light["showcase"], p) for p in THEME_PAGES], 1, (900, 506), 16, 16, (932, 1582), IMAGES / "theme-before.png")
     grid([(after_pdf, p) for p in THEME_PAGES], 1, (900, 506), 16, 16, (932, 1582), IMAGES / "theme-after.png")
-    grid([(preview_pdf, p) for p in (1, 2, 3, 4)], 2, (939, 528), 16, 19, (1929, 1107), IMAGES / "theme-preview.png")
+    grid([(preview_pdf, p) for p in (1, 2)], 2, (939, 528), 16, 19, (1929, 560), IMAGES / "theme-preview.png")
     print("= 紹介画像 4 枚: 作り直した")
 
     version = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
@@ -343,7 +342,7 @@ def main():
 | `showcase.png` | {"、".join(f"`sample-{d}.js` の {p} ページ" for d, p in SHOWCASE)} |
 | `theme-before.png` | `sample-showcase.js` の {"・".join(map(str, THEME_PAGES))} ページ |
 | `theme-after.png` | 同じページに `docs/example-theme/theme.json` を当てたもの |
-| `theme-preview.png` | `theme_preview.js` の4ページ（`docs/example-theme/theme.json`） |
+| `theme-preview.png` | `theme_preview.js` の2ページ（`docs/example-theme/theme.json`） |
 
 ## 見本と部品の作成・修正に使った AI のモデル
 

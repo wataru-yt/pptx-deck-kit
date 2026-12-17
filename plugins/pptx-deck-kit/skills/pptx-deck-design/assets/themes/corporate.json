@@ -1,6 +1,6 @@
 {
   "name": "corporate",
-  "description": "紺の会社資料。下に紺の帯のフッター（中央にページ番号）、表紙は題の下に短い線と日付・所属",
+  "description": "紺の会社資料。下に紺の帯のフッター（中央にページ番号）",
   "colors": {
     "ink": "1B2430",
     "emph": "1F3B70",
@@ -10,8 +10,5 @@
   },
   "footer": {
     "style": "band"
-  },
-  "cover": {
-    "style": "full"
   }
 }

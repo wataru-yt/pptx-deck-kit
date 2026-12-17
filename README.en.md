@@ -12,7 +12,10 @@ All six slides above come from the bundled samples (`sample-*.js`). The content 
 
 What's inside is a way of making decks: a library of slide parts, rules for how each page should look, and a step that renders the deck to images and reviews it, packaged as three Claude Code skills.
 
-- **One message per slide**: the title only names the topic, the lead sentence states the point, and there is one figure
+- **One message per slide**: the title only names the topic, there is one point, and there is one figure
+- **Lead sentence on or off**: put the conclusion under the title (company reports), or leave it out, make the visual bigger and write the key point inside it
+- **No cover or section templates**: the kit only has parts for diagrams, charts and tables; Claude designs covers, section pages and text pages for each deck
+- **Infographics first**: before falling back to lists and tables, look for a picture made of real screenshots, arrows, icons and countable marks
 - **One place to look**: in a chart, only the thing that matters gets the accent color and a large value; everything else is gray
 - **Pick the figure from what you want to say**: compare, breakdown, trend, cause, flow, plan, each with figures to use and figures to avoid
 - **Check the result as images**: the parts emit warnings, and a checklist reviews every page
@@ -69,13 +72,14 @@ Claude Code first states the argument in one sentence, decides each page's quest
 | `sample-map.js` | 2×2 positioning, funnels, icon-based architecture |
 | `sample-diagrams.js` | Milestones, status maps, decision pages |
 | `sample-showcase.js` | Dense examples (KPI tree, cause breakdown, evaluation, plan, Gantt) |
+| `sample-visual.js` | A whole deck with no lead sentences, built from infographics (input → AI → screen, counted marks, same-scale lengths, annotated screen) |
 | `sample-proposal.js` | A whole proposal (a café's new breakfast menu: visitors → reasons → new menu → profit → trial and approval) |
 | `sample-training.js` | A whole introductory session (your first app: how small to start → how apps work → order of work → each step → pitfalls → exercise) |
 | `sample-analysis.js` | A whole management report (proposal → trend → breakdown → causes → measures → plan and decision) |
 
 ## Use your company's look
 
-The easiest way is to ask. The first time you make a deck, Claude asks once how it should look (company template / colors and logo / let Claude choose). You can change it later the same way.
+The easiest way is to ask. The first time you make a deck, Claude asks once how it should look (company template / colors and logo / let Claude choose) and whether to put a lead sentence under the title (off / on). You can change it later the same way.
 
 ```
 /pptx-deck-kit:theme Our color is green (#00806E) and the logo is logo.png.
@@ -85,9 +89,9 @@ Apply this to this project only.
 
 You can also just hand over your company's .pptx or .potx. Besides colors and fonts, it reads the backgrounds of the cover, section and body layouts, text positions, section navigation and page numbers (how much it can read depends on the template).
 
-Before saving, Claude builds four preview pages (cover, section, chart, flow) and asks whether the look is right.
+Before saving, Claude builds two preview pages (chart and flow, plus your cover and section backgrounds if you gave it a template) and asks whether the look is right.
 
-![Four preview pages shown before saving](docs/images/theme-preview.png)
+![Preview pages shown before saving](docs/images/theme-preview.png)
 
 The settings and logo are saved in the project's `.claude/pptx-deck/` (the full example is in [`docs/example-theme/`](docs/example-theme)). From then on, decks in that project use this look. The same deck (`sample-showcase.js`) before and after:
 
@@ -97,7 +101,7 @@ The settings and logo are saved in the project's `.claude/pptx-deck/` (the full 
 
 ### Writing the theme file yourself
 
-Colors, fonts, font sizes, backgrounds, header, section navigation, footer and cover live in a JSON theme outside the plugin, so updates don't erase them.
+Colors, fonts, font sizes, backgrounds, header, section navigation, footer, and the logo and department for the cover live in a JSON theme outside the plugin, so updates don't erase them.
 
 - This project only: `<project>/.claude/pptx-deck/theme.json`
 - All your decks: `~/.claude/pptx-deck/theme.json`
@@ -112,6 +116,8 @@ Colors, fonts, font sizes, backgrounds, header, section navigation, footer and c
   "cover": { "affil": "Example Inc. Corporate Planning", "logo": "logo.png" }
 }
 ```
+
+Set `"lead": false` to drop the lead sentence under the title, or `true` to keep it (the default). For a single deck, pass `lead` to `createDeck` in `build.js`.
 
 Built-in themes: `standard` (the default), `corporate` (navy footer band) and `pitch` (vivid accent). To make a theme from a company template:
 

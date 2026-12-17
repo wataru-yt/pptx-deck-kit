@@ -43,8 +43,6 @@ const d = createDeck(pres, {
 });
 const { M, W, C, T, FS, TINT, TINT_STRONG, rect, segLine, BW } = d;
 
-d.cover({ kicker: "入門研修", title: "はじめてのアプリ開発", sub: "持ち物の確認アプリを、小さく作って試す", date: "2026年11月" });
-
 // ===== 1. ねらい：作り始める大きさ =====
 d.setChapter(1);
 // 同じ段を左右の同じ位置に置く2列の図。bad＝まずい段（赤枠）、on＝見る所（強調の色の枠）、empty＝段が無い（破線）

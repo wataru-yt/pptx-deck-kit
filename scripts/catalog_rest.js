@@ -8,8 +8,7 @@ const pres = new pptxgen();
 const d = createDeck(pres, { audience: "insider", title: "部品の確認", footerText: "部品の確認", theme: process.env.THEME || "blue", themeFiles: false, nav: [{ name: "骨格", ch: 1 }, { name: "図", ch: 2 }] });
 const page = (t, lead = "部品の見え方を確かめるページ。") => d.base(t, lead, { focus: false });
 
-d.chapter("01", "章扉の例");
-d.divider("区切りページの例");
+d.setChapter(1);
 
 let s = page("小部品");
 d.arrowR(s, 7, 2.5); d.numDot(s, 1, 8, 2.5); d.redDot(s, 2, 9, 2.65); d.person(s, 10, 2.4); ["◎", "○", "△", "×"].forEach((m, i) => d.evalMark(s, 10.6 + i * 0.5, 2.65, m, 0.3)); d.PT(s, "r", 12.8, 2.53, 0.18, 0.24);

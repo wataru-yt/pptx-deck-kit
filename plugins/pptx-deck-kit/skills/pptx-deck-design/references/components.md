@@ -215,9 +215,9 @@ market.page({ title: "個食市場の伸び", lead: "伸びの中心は主菜で
 - 矢印がほかの主体の箱を横切ると警告が出る。主体の置き場所を変える
 - 主体のアイコンは `icon`。外部の会社・製品は公式のアイコン、自社や一般の主体は汎用のアイコン
 
-## 自作の図（全体の仕組みを俯瞰するインフォグラフィック）
+## 自作の図（インフォグラフィック）
 
-部品に合う形が無いときは、build.js に図を描く関数を1つ書く。部品の表に中身を詰めない。
+絵の選び方と描き方の考えは `infographics.md`。部品に合う形が無いときは、build.js に図を描く関数を1つ書く。部品の表に中身を詰めない。
 
 - 関数は `const draw = s => { …; return { block: i => 矩形, … }; }` の形にする。`d.series(draw)` に渡せば、続きのページで同じ図を敷ける。かたまりごとの矩形を返しておくと、`spot: r => r.block(i)` で見る所を残せる
 - 描くのに使うのは `d.rect`・`d.T`・`d.segLine`・`d.icon`・`d.arrowR` と、色・余白のトークン（`d.C`・`d.TINT`・`d.TINT_STRONG`・`d.M`・`d.W`）。色と文字の大きさは `references/tokens.md` の範囲に収める
@@ -313,19 +313,17 @@ market.page({ title: "個食市場の伸び", lead: "伸びの中心は主菜で
 - 本文の上端から使うので `figHead` と併せない。何の市場かは `what`、時点はリードに書く（`figHead` を置くなら `y0: 2.55`）
 - 幅は `circleW`（円の直径）と `colW`（`[区分と金額, 対象, 算定の根拠]`）で調整する。戻り値の `row(i)`／`circle(i)` で前面から指す位置を取る
 
-## 骨格 — `base` / `cover` / `chapter` / `divider`
+## 骨格 — `base` / `blank`
 
 - `base(title, lead, o)` の `so` と `answer`: `so` は、リードのうち「だから何」の部分を、種類ごとにそのまま写す（`{ 種類: "リードの中の言葉" }`、1つか2つ。種類は 結論・示唆・次の行動・論点・目標との差・条件・リスク。SKILL.md の11）。`base("朝に入らない理由", "通勤客が朝に入らない理由の最多は、受け取りの時間で46%。値下げより時間の短縮が先。", { so: { 示唆: "値下げより時間の短縮が先" } })`。論点を出すページは、`answer` に答えるページのタイトル（または「決裁：…」）を書く（`{ so: { 論点: "論点は、60人に届かない場合の採算" }, answer: "黒字になる客数" }`）。主張を言うリードのあるページで空、種類が無い、論点に `answer` が無いと警告。`.leads.md` に「だから何」と「論点の答え」の列が出る。`series` のページも同じ（`{ lead, so, answer }`）。結論の無い見本集だけ `createDeck` の `soWhat: false`
 - `base(title, lead, o)`: 全ページの土台。タイトルは、そのページの図とリードが扱う中身の名前（普通に使う言葉で、何のことか分かる名前。SKILL.md の7。`null` にすると、いまの章の項目名になる。使うのは中身が章の全体と合うページだけ。題の中心の言葉が図の見出し・札の見出し・リード・図の文字のどこにも無いと警告）、リードは結論1つを言い切る（2行・70字まで。「だ」「である」で結ばず、文末は体言止め（名詞で止めると不自然な依頼などは、動詞のまま可）。タイトルで分かることは書かない。決まりは SKILL.md の11）。`o.ask` に、聴講者が持ちうる疑問と答えの場所を書く（`"どの工程？ → リードの「購買部の確認」"`。文字か配列。画面には出ない。`series` のページは `ask`。リードがあって空だと警告）。`finalize` は、見る所の一覧 `<資料名>.focus.md` と、題・図の見出し（札の見出し）・リードを横に並べた一覧 `<資料名>.leads.md` を書き出す（`createDeck` の `focusList: false`・`leadList: false` で止める）。`o.focus` に見る所を1つ書く（リードが主張を言わないページは `false`）
 - 色: `createDeck` の `theme` で決める。名前（`blue`・`teal`・`green`・`orange`・`purple`・`slate`・`navy`）、強調の色だけ（`{ emph: "2F6BFF" }`）、全部の指定、のどれでも渡せる（`references/tokens.md` の「色の組を差し替える」）。決めないと警告が出る
 - 題の形: 中身の名前の題＋リードだけ。報告書でも、題に結論の1文を書かない（`titleStyle: "action"` は、指定すると警告が出る）
-- フッター: `createDeck` の `footer`。`"page"` は、細い線の下の左に `footerText`（資料名）、右にページ番号（`footerText` を省くとページ番号だけ）。表紙と区切りのページは、ページ番号だけ。`"band"` は下に濃紺の帯（左に `copyright`、中央にページ番号、右に `logo`）
-- `cover`: 既定はタイトルと日付だけ。経営会議用の報告書だけ `kicker`・`sub`・`affil` を足す
+- フッター: `createDeck` の `footer`。`"page"` は、細い線の下の左に `footerText`（資料名）、右にページ番号（`footerText` を省くとページ番号だけ）。表紙（`blank("cover")`）は、ページ番号だけ。`"band"` は下に濃紺の帯（左に `copyright`、中央にページ番号、右に `logo`）
+- `blank(type, { key, ch, nav })`: 何も書いていない白紙のページ。表紙（`"cover"`）・章扉（`"chapter"`）・区切り（`"divider"`）や、題の無いページ（`"content"`）を自由に描くときに使う。テーマにその種類の背景があれば敷き、ページ番号とフッターを付ける。題・線・ロゴは描かない。型が無いので、題材に合わせてそのつど組む。`var s = d.blank("cover"); d.T(s, "題", { objectName: "dk:cover:title", x: 0.9, y: 2.4, w: 9, h: 1.2, fontSize: 44, bold: true, color: d.C.ink, fontFace: d.FHEAD })`
 - テーマ（会社・個人の見た目）: `createDeck` の `theme` に既成のテーマの名前（`standard`・`corporate`・`pitch`）か JSON のパスを渡すか、プロジェクトの `.claude/pptx-deck/theme.json`・個人の `~/.claude/pptx-deck/theme.json` に置く（`SKILL.md` の「テーマ」）。項目は `references/tokens.md` の「テーマの設定の項目」。`createDeck` の opts の `font`・`sizes`・`layout`・`cover`・`pageNumber`・`confidential`・`footer`・`footerText`・`copyright`・`logo` は、テーマより優先する。読み込んだ結果は `d.theme` で見られる
-- テーマの `cover` は、表紙の型（`style`）、所属の既定（`affil`）、ロゴ（`logo`・`logoPos`）を決める。`cover(o)` の `affil` を書けば、そちらが勝つ
+- テーマの `cover` は、表紙に書く所属（`affil`）とロゴ（`logo`）の置き場。`d.theme.cover` で読んで、build.js で描く。会社のテンプレートから読んだ文字の置き場所は `d.theme.master.cover.boxes`
 - テーマの `footer` は、帯かページ番号だけか、ページ番号の有無、資料名、著作権の表記、ロゴ、「社外秘」などの表記を決める
-- `chapter`: 番号と章題だけ。説明や副題を書かない
-- `divider`: 紺地の区切り。濃紺の全面塗りはここだけ
 - `source`: 既定では使わない。詳細へ飛ばしたい数値だけ1行のリンク
 - 他のページの参照（P.n）は `mark` と `ref` で後から自動で入れる
 

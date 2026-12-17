@@ -8,11 +8,19 @@
 //   const { createDeck } = require("./deck-parts");
 //   const pres = new pptxgen();
 //   const d = createDeck(pres, { nav: [{ name: "概要", ch: 1 }, { name: "反省", ch: 2 }] });
-//   d.cover({ title: "資料名", date: "2026年11月" });
-//   d.chapter("1.", "章題");
+//   const c = d.blank("cover"); // 表紙・章扉・区切りに部品は無い。何も書いていないページに、資料ごとに自由に描く
+//   d.T(c, "資料名", { objectName: "dk:cover:title", x: 0.8, y: 2.6, w: 11.7, h: 1.2, fontSize: 48, bold: true });
+//   d.setChapter(1);
 //   const s = d.base("テーマ", "事実の1文。だから何の判断。", { so: { 結論: "だから何の判断" }, focus: "見る所", ask: "聴講者の疑問 → 答えの場所" });
 //   d.compareTable(s, { cols: [...], rows: [...] });
 //   d.finalize("out.pptx");
+//
+// リード文（題の下の太字の結論文）のあり・なしを選べる。theme.json の lead か createDeck の lead（既定 true＝あり）。
+//   なし（lead: false）の資料は、本文の上端が題のすぐ下へ上がり、図がその分大きくなる。要点は base の point に書き、図の中か対象のすぐ隣に keyPoint で置く：
+//   const d = createDeck(pres, { lead: false });
+//   const s = d.base("テーマ", null, { point: "先に任せるのは、予約の受付", focus: "受付の棒" });
+//   d.hBars(s, { rows: [...] });
+//   d.keyPoint(s, "先に任せるのは、\n予約の受付", { x: 8.2, y: 4.2, w: 4.4, h: 1.4 });
 //
 // 単位はインチ、文字は pt。座標の既定値は振り返り報告書の build.js の実測値。
 // 部品は「1ページ1メッセージ、強調は1か所、罫線を使わず塗りブロックと白い溝」を既定動作にしている。
@@ -28,7 +36,7 @@ const os = require("os");
 const C = {
   ink: "002B5C",    // タイトル・見出し・主文字
   emph: "002B5C",   // 強調の枠・線 2〜2.25pt、データの印（主役の棒・面・点）、番号丸。既定は ink と同じ。テーマで別の色にできる
-  dark: "002B5C",   // 区切りページの地。既定は ink と同じ
+  dark: "002B5C",   // いちばん濃い面の色（表紙・区切りの地を塗るときなど。部品では使わない）。既定は ink と同じ
   soft: "4A5568",   // 説明文、表の値（読ませる本文の最も薄い色）
   gray: "8A8F99",   // 列見出し、ラベル、接頭、補助の矢印、章名（読ませる本文には使わない）
   pale: "B3B8C1",   // 「—」、該当なし
@@ -75,8 +83,8 @@ const FOOT_FS = 16; // フッター・ページ番号・章ナビは、本文よ
 let LEAD_FS = 22; // テーマの sizes.lead で替わる（下限 18）
 // グラフの見る所（2026-11-24）：見る所の値は 36pt（FOCUS_FS）・強調の色（問題なら赤）、見る所の線は 3pt。他の線は 1.25pt、棒は灰
 let FOCUS_FS = 36; const FOCUS_LW = 3; // FOCUS_FS はテーマの sizes.focus で替わる（下限 24）
-// 表紙・章扉・数値の強調だけで使う大きさ（5.2）
-const FS_DISPLAY = { cover: 48, chapter: 30, chapterLong: 26, chapterNum: 20, num: 22 };
+// 数値の強調だけで使う大きさ（5.2）
+const FS_DISPLAY = { num: 22 };
 
 // 溝の段（5.3）：密な表／標準／行を強く分ける／列の間（Before/After・工程の横並び）
 const GAP = { dense: 0.06, std: 0.12, para: 0.2, col: 0.5 };
@@ -84,11 +92,18 @@ const GAP = { dense: 0.06, std: 0.12, para: 0.2, col: 0.5 };
 const PAD = { x: 0.18, y: 0.12 };
 
 // グリッドと縦の固定位置（2.1・5.4）
-const W = 13.333, H = 7.5, BODY = 2.2;
+const W = 13.333, H = 7.5, BODY0 = 2.2; // BODY0：リードありのときの本文の上端
+let BODY = BODY0; // 本文の上端。リードなし（lead: false）では、題の下端に合わせて createDeck が上げる。build.js では createDeck の後の d.BODY を使う
 let M = 0.6, BW = W - 2 * M; // 左右の余白と本文の幅。テーマの layout.margin で替わる（広げるだけ。左右の飾りがあるテンプレート向け）
 let BOTTOM = 6.6, FH = 0.305; // 本文の下端とフッターの帯の高さ。テーマの footer.height・layout.bodyBottom で替わる（下端は上げるだけ）
 // 題とリードは、2行のリードの下端と本文の上端（図の見出し）の間が空く高さに置く。本文の上端はページごとに動かさない
 const Y = { section: 0.14, title: 0.46, lead: 1.12, body: BODY, bottom: BOTTOM, source: H - 0.66, footer: H - FH };
+
+// 部品の上端の既定値は、リードありの座標で書いてある。リードなしでは、本文の上端が上がった分だけ上へ動かす（ありのときは同じ値のまま）
+//   topY：上端の座標。midY0：上下の中央の座標（円など）。grow：図の高さの上限（行の高さ・半径など）を、本文の高さが増えた割合だけ大きくする
+const topY = y => y + (BODY - BODY0);
+const midY0 = y => y + (BODY - BODY0) / 2;
+const grow = v => v * ((BOTTOM - BODY) / (BOTTOM - BODY0));
 
 // 書体。テーマの font で替わる：face＝本文（F）、heading＝題・表紙・章扉（FHEAD。既定は本文と同じ）、number＝番号丸などの数字（FNUM）
 //   既定は BIZ UDPゴシック（Windows 10 以降に標準。Mac は Microsoft 365 のクラウドフォントか Google Fonts）。数字の書体も本文にそろえる
@@ -200,17 +215,18 @@ const blend = (under, over, alpha) => toHex([0, 2, 4].map((i, k) => parseInt(und
 //   2. opts.theme（色の組の名前 blue など／既成のテーマの名前 standard・corporate・pitch／JSON のパス／オブジェクト）
 //   3. プロジェクトの .claude/pptx-deck/theme.json（作業フォルダから上へ探す）
 //   4. 個人の ~/.claude/pptx-deck/theme.json
-//   5. 今の既定（下の DEFAULT_TOKENS）
+//   5. 今の既定（下の DEFAULT_TOKENS。リード文はあり）
+// リード文のあり・なし（"lead": true | false）も、同じ順で上の層が勝つ（build.js では createDeck の opts.lead）。
 // 何も置かなければ、今とまったく同じ出力になる。opts.themeFiles: false か、環境変数 PPTX_DECK_THEME_FILES=0 で 3・4 を読まない。
-const DEFAULT_TOKENS = { FS: { ...FS }, LEAD_FS, FOCUS_FS, F, FNUM, Y: { ...Y }, BOTTOM, FH, M, BW };
+const DEFAULT_TOKENS = { FS: { ...FS }, LEAD_FS, FOCUS_FS, F, FNUM, Y: { ...Y }, BODY, BOTTOM, FH, M, BW };
 const FONT_WIDTH = { "Meiryo": 1.12, "メイリオ": 1.12 }; // 書体ごとの幅の倍率の既定（游ゴシックより幅の広い書体）
 const THEME_SECTIONS = ["colors", "font", "sizes", "footer", "cover", "layout", "icons", "master", "nav"];
-const THEME_KEYS = new Set(["$schema", "name", "description", "extends", ...THEME_SECTIONS, "mode", "note"]);
+const THEME_KEYS = new Set(["$schema", "name", "description", "extends", ...THEME_SECTIONS, "lead", "mode", "note"]);
 // 文字の段：テーマの名前 → 部品の中の名前。下限を下回る値は使わず、下限にして警告する
 //   title＝題（FS.title）、lead＝リード（LEAD_FS）、large＝やや大きい文字（FS.lead）、name＝名前・見出し（FS.head・FS.block）、body＝本文（FS.body）、note＝注（FS.note）、focus＝主役の値（FOCUS_FS）
 const SIZE_MIN = { title: 20, lead: 18, large: 14, name: 14, body: 14, note: 14, focus: 24 };
 const SIZE_MAX = { title: 32, lead: 26, large: 24, name: 24, body: 22, note: 22, focus: 48 }; // 超えても使うが、部品の箱からあふれやすいので知らせる
-// 題・リード・章名の縦の位置と、本文の下端（インチ）。本文の上端（y 2.2）より上と、下端より下だけで動かせる
+// 題・リード・章名の縦の位置と、本文の下端（インチ）。本文の上端（リードありは y 2.2。リードなしは題の下端に合わせて決まる）より上と、下端より下だけで動かせる
 const LAYOUT_RANGE = { sectionY: [0.05, 0.5], titleY: [0.12, 0.85], leadY: [1.05, 1.45], bodyBottom: [5.6, 6.6], margin: [0.6, 1.0] };
 const FOOTER_KEYS = new Set(["style", "pageNumber", "text", "copyright", "logo", "confidential", "bandColor", "height", "color"]);
 const NAV_KEYS = new Set(["style", "align", "x", "y", "w", "h", "size", "color", "activeColor", "fill", "activeFill", "numbers"]);
@@ -219,7 +235,7 @@ const PAGE_TYPES = { content: ["section", "title", "lead"], cover: ["title", "su
 const MASTER_KEYS = new Set(["background", "objects", "boxes", "footer", "pageNumber", "nav"]);
 const OBJ_KEYS = new Set(["type", "x", "y", "w", "h", "color", "line", "transparency", "rotate", "flipH", "flipV", "path", "text", "size", "bold", "align", "valign", "font", "width", "dash"]);
 const BOX_KEYS = new Set(["x", "y", "w", "h", "color", "size", "align", "valign", "bold", "font"]);
-const COVER_KEYS = new Set(["style", "logo", "logoPos", "affil"]);
+const COVER_KEYS = new Set(["affil", "logo"]); // 会社の情報だけ（描くのは build.js）。前の版の style・logoPos は、あっても読まない
 const FONT_KEYS = new Set(["face", "heading", "number", "widthScale"]);
 // 出した警告の数。書き出しの最後に1行で知らせる（0 件になるまで直す）
 let WARNS = 0;
@@ -273,8 +289,9 @@ const normLayer = (raw, src, dir) => {
   if (raw.font !== undefined) { const f = typeof raw.font === "string" ? { face: raw.font } : { ...raw.font }; checkKeys(f, FONT_KEYS, "font", src); L.font = f; }
   if (raw.sizes !== undefined) L.sizes = { ...raw.sizes };
   if (raw.footer !== undefined) { const f = typeof raw.footer === "string" ? { style: raw.footer } : { ...raw.footer }; checkKeys(f, FOOTER_KEYS, "footer", src); if (f.logo) f.logo = abs(f.logo); L.footer = f; }
-  if (raw.cover !== undefined) { const c = { ...raw.cover }; checkKeys(c, COVER_KEYS, "cover", src); if (c.logo) c.logo = abs(c.logo); L.cover = c; }
+  if (raw.cover !== undefined) { const { style, logoPos, ...c } = raw.cover || {}; checkKeys(c, COVER_KEYS, "cover", src); if (c.logo) c.logo = abs(c.logo); L.cover = c; }
   if (raw.layout !== undefined) L.layout = { ...raw.layout };
+  if (raw.lead !== undefined) { if (typeof raw.lead === "boolean") L.lead = raw.lead; else themeWarn(src, `lead は true（リード文あり）か false（なし）で書く（${JSON.stringify(raw.lead)}）。使わない`); }
   if (raw.icons !== undefined) L.icons = [].concat(raw.icons).filter(Boolean).map(abs);
   if (raw.nav !== undefined) { const n = typeof raw.nav === "string" || raw.nav === false ? { style: raw.nav } : { ...raw.nav }; checkKeys(n, NAV_KEYS, "nav", src); L.nav = n; }
   if (raw.master !== undefined) {
@@ -367,17 +384,19 @@ const fitBox = (p, maxW, maxH) => { const sz = imageSize(p); if (!sz || !sz.w ||
 //   opts.theme    色の組。色のトークンを差し替える { ink（文字）, emph（強調の枠・線・データの印）, dark（区切りページの地）, soft, gray, pale, line, faint, tint, strong, accent（問題の赤）, bar }。'#' なしの6桁
 //   opts.title    pptx の文書名
 //   opts.titleStyle "action" で、題に結論の1文を書く形にする（リードは置かない。20pt・2行まで）。既定は項目名の題＋リード
+//   opts.lead     リード文（題の下の太字の結論文）のあり・なし。true＝あり（既定。送って読ませる報告書の形）、false＝なし（図を題のすぐ下まで広げ、要点は base の o.point と keyPoint で図の中に書く）。
+//                 theme.json の lead より優先する。なしの資料では、リードの点検（長さ・だから何・疑問の欄）をせず、要点が図の中に大きく書いてあるかを見る
 //   opts.soWhat   false で、リードの「だから何」（base の o.so と o.answer。o.so は { 種類: "リードの中の言葉" }）の点検を外す。結論の無い見本集（部品の一覧）だけ。ふつうの資料では渡さない
 //   opts.wordy    リードの点検に足す言い回し [[正規表現, 直し方], ...]。false で言い回しの点検をしない
 //   opts.footerText フッターの左に出す文字（資料名など。footer が "page" のとき。細い線の下に置く）
 //   opts.footer   "page"（既定。ページ番号だけを右下に置く）| "band"（下に濃紺の帯。左に opts.copyright、中央にページ番号、右に opts.logo）
 //   ── テーマ（見た目の設定。上の footer・footerText・copyright・logo も、テーマの footer の項目を上書きする）──
 //   opts.theme    色の組の名前（blue など）・既成のテーマの名前（standard・corporate・pitch）・テーマの JSON のパス・オブジェクトのどれか。
-//                 オブジェクトは、今の書き方（{ emph } や色の全部）か、テーマの形（{ colors, font, sizes, footer, cover, layout, icons, extends }）
+//                 オブジェクトは、今の書き方（{ emph } や色の全部）か、テーマの形（{ colors, font, sizes, footer, cover, layout, icons, lead, extends }）
 //   opts.font     書体（"Meiryo" か { face, heading, number }）
 //   opts.sizes    文字の段 { title, lead, large, name, body, note, focus }（下限：本文・注 14、リード 18、主役の値 24。下回ると下限を使って警告）
 //   opts.layout   題・リード・章名の縦の位置 { titleY, leadY, sectionY }（動かせる範囲だけ。ほかの位置は固定）
-//   opts.cover    表紙 { style: "auto"|"simple"|"full", logo, logoPos: "top-left"|"top-right"|"center", affil }
+//   opts.cover    表紙に書く会社の情報 { affil: 所属, logo: ロゴの画像 }。d.theme.cover で読み、build.js が d.blank("cover") の上に描く
 //   opts.pageNumber false でページ番号を出さない　opts.confidential 「社外秘」などの表記（全ページの右下）
 //   opts.themeFiles false で、プロジェクトと個人の theme.json を読まない（環境変数 PPTX_DECK_THEME_FILES=0 でも同じ）
 //   opts.purpose  資料の目的：読み手が読後にできること（文字列）　opts.questions 読み手の問い（文字列の配列）。各ページの base の o.answers に、そのページが答える問いを写す
@@ -388,11 +407,10 @@ function createDeck(pres, opts = {}) {
   // 文字の段・書体・位置は、前の createDeck の値を持ち越さないよう、既定に戻してから当てる（色の C は今まで通り、当てた分だけ替わる）
   Object.assign(FS, DEFAULT_TOKENS.FS); Object.assign(Y, DEFAULT_TOKENS.Y);
   LEAD_FS = DEFAULT_TOKENS.LEAD_FS; FOCUS_FS = DEFAULT_TOKENS.FOCUS_FS; F = DEFAULT_TOKENS.F; FHEAD = F; FNUM = DEFAULT_TOKENS.FNUM; EMW = 1; BIZ_W = true;
-  BOTTOM = DEFAULT_TOKENS.BOTTOM; FH = DEFAULT_TOKENS.FH; M = DEFAULT_TOKENS.M; BW = DEFAULT_TOKENS.BW;
+  BODY = DEFAULT_TOKENS.BODY; BOTTOM = DEFAULT_TOKENS.BOTTOM; FH = DEFAULT_TOKENS.FH; M = DEFAULT_TOKENS.M; BW = DEFAULT_TOKENS.BW;
   const layers = [];
   const useFiles = opts.themeFiles !== false && process.env.PPTX_DECK_THEME_FILES !== "0";
   const files = useFiles ? findThemeFiles() : {};
-  if (useFiles && !files.personal && !files.project) console.log("[deck-parts] 見た目の設定（theme.json）が無い。質問のツール（AskUserQuestion）が使えるなら、見た目（会社の色・ロゴ／おまかせ）を1回だけ聞く（/pptx-deck-kit:theme）。使えなければ聞かずにおまかせで進む");
   if (files.personal) layers.push(...themeFileLayers(files.personal));
   if (files.project) layers.push(...themeFileLayers(files.project));
   if (opts.theme) layers.push(...themeLayers(opts.theme, process.cwd(), "opts.theme").map(L => ({ ...L, fromOpts: true })));
@@ -407,12 +425,21 @@ function createDeck(pres, opts = {}) {
     if (opts.confidential !== undefined) ft.confidential = opts.confidential;
     if (Object.keys(ft).length) top.footer = ft;
     const raw = {};
-    ["font", "sizes", "layout", "cover"].forEach(k => { if (opts[k] !== undefined) raw[k] = opts[k]; });
+    ["font", "sizes", "layout", "cover", "lead"].forEach(k => { if (opts[k] !== undefined) raw[k] = opts[k]; });
     const L = Object.keys(raw).length ? normLayer(raw, top.src, top.dir) : top;
     if (top.footer) L.footer = top.footer;
     layers.push(L);
   }
-  const TH = { colors: {}, font: {}, sizes: {}, footer: {}, cover: {}, layout: {}, icons: [], master: {}, nav: {} };
+  // リード文のあり・なし：いちばん上の層の指定を使う。どの層にも無ければ、あり
+  const leadLayer = layers.filter(L => L.lead !== undefined).pop();
+  const LEAD_ON = leadLayer ? leadLayer.lead : true;
+  if (useFiles) {
+    const noTheme = !files.personal && !files.project;
+    if (noTheme && !leadLayer) console.log("[deck-parts] 見た目の設定（theme.json）が無く、リード文あり・なしも未設定。質問のツール（AskUserQuestion）が使えるなら、見た目（会社の色・ロゴ／おまかせ）とリード文のあり・なしを1回だけ聞く（/pptx-deck-kit:theme）。使えなければ聞かずに進む。今回は見た目はおまかせ、リード文はありで作る");
+    else if (noTheme) console.log("[deck-parts] 見た目の設定（theme.json）が無い。質問のツール（AskUserQuestion）が使えるなら、見た目（会社の色・ロゴ／おまかせ）を1回だけ聞く（/pptx-deck-kit:theme）。使えなければ聞かずにおまかせで進む");
+    else if (!leadLayer) console.log("[deck-parts] リード文あり・なしが未設定。質問のツール（AskUserQuestion）が使えるなら1回だけ聞く（/pptx-deck-kit:theme）。今回はありで作る");
+  }
+  const TH = { lead: LEAD_ON, colors: {}, font: {}, sizes: {}, footer: {}, cover: {}, layout: {}, icons: [], master: {}, nav: {} };
   let colorSrc = null;
   const KEY_SRC = {}; // "sizes.body" → どの層から来たか（警告に出す）
   const short = p => String(p).replace(os.homedir(), "~");
@@ -469,16 +496,24 @@ function createDeck(pres, opts = {}) {
     if (sz.body !== undefined) FS.body = sz.body;
     if (sz.note !== undefined) FS.note = sz.note;
     if (sz.focus !== undefined) FOCUS_FS = sz.focus;
-    if (Object.keys(sz).length && LEAD_FS >= FS.title + 2) themeWarn("sizes", `リード（${LEAD_FS}pt）が題（${FS.title}pt）より大きい。題 ≧ リード ＞ 本文 の順にする`);
+    if (LEAD_ON && Object.keys(sz).length && LEAD_FS >= FS.title + 2) themeWarn("sizes", `リード（${LEAD_FS}pt）が題（${FS.title}pt）より大きい。題 ≧ リード ＞ 本文 の順にする`);
   }
   // 題・リード・章名の位置（動かせる範囲だけ）
   Object.entries(TH.layout).forEach(([k, v]) => {
     const r = LAYOUT_RANGE[k], src = KEY_SRC[`layout.${k}`] || "layout";
-    if (!r) { themeWarn(src, `動かせない位置（${k}）。動かせるのは ${Object.keys(LAYOUT_RANGE).join("・")} だけ（本文の上端 y 2.2・スライドの大きさは固定）`); return; }
+    if (!r) { themeWarn(src, `動かせない位置（${k}）。動かせるのは ${Object.keys(LAYOUT_RANGE).join("・")} だけ（本文の上端${LEAD_ON ? ` y ${BODY}` : "は題の下端に合わせて決まる"}・スライドの大きさは固定）`); return; }
     if (typeof v !== "number" || v < r[0] || v > r[1]) { themeWarn(src, `layout.${k} は ${r[0]}〜${r[1]} の数にする（${v}）。既定の ${k === "bodyBottom" ? DEFAULT_TOKENS.BOTTOM : k === "margin" ? DEFAULT_TOKENS.M : DEFAULT_TOKENS.Y[k.replace(/Y$/, "")]} を使う`); return; }
     if (k === "margin") { M = v; BW = W - 2 * M; } else if (k !== "bodyBottom") Y[k.replace(/Y$/, "")] = v;
   });
-  if (Y.lead - Y.title < 0.5) themeWarn("layout", `リード（${Y.lead}）が題（${Y.title}）に近すぎる。0.5 以上離す`);
+  if (LEAD_ON && Y.lead - Y.title < 0.5) themeWarn("layout", `リード（${Y.lead}）が題（${Y.title}）に近すぎる。0.5 以上離す`);
+  // リードなしの本文の上端：題の箱（layout.titleY・master の boxes.title で動く）の下端のすぐ下。リードの分の高さを、図に使う
+  if (!LEAD_ON) {
+    const tb = { y: Y.title, h: 0.6, size: FS.title, ...(((TH.master.content || {}).boxes || {}).title || {}) };
+    const low = tb.y + (tb.valign && tb.valign !== "top" ? tb.h : Math.max(Math.min(tb.h, 0.6), lineH(tb.size, 1.0)));
+    BODY = Math.round((low + 0.29) * 100) / 100;
+    if (BODY > BODY0 + 0.3) themeWarn("layout", `題の下端（y ${low.toFixed(2)}）が低く、本文の上端が y ${BODY} になる（図が小さくなる）。boxes.title の y・h を上げる`);
+  }
+  Y.body = BODY;
   const SH = pres.shapes;
   const FT = TH.footer;
   const FOOTER = FT.style ?? "page";
@@ -502,10 +537,7 @@ function createDeck(pres, opts = {}) {
   if (BOTTOM < DEFAULT_TOKENS.BOTTOM) console.log(`[deck-parts] テーマのフッター・飾りに合わせて、本文の下端を ${DEFAULT_TOKENS.BOTTOM} → ${BOTTOM} にした（図はその分小さくなる）`);
   const logoMaxH = FOOTER === "band" ? (FH <= 0.31 ? 0.2 : Math.min(0.55, FH * 0.62)) : 0.26;
   const LOGO_BOX = LOGO ? (FT.legacyLogo ? { w: 0.8, h: 0.167 } : fitBox(LOGO, FOOTER === "band" ? Math.max(1.6, logoMaxH * 6) : 1.4, logoMaxH)) : null; // opts.logo は今の大きさのまま
-  const COVER = TH.cover;
-  if (COVER.style && !["auto", "simple", "full"].includes(COVER.style)) themeWarn("cover", `cover.style は auto・simple・full のどれか（${COVER.style}）`);
-  if (COVER.logoPos && !["top-left", "top-right", "center"].includes(COVER.logoPos)) themeWarn("cover", `cover.logoPos は top-left・top-right・center のどれか（${COVER.logoPos}）`);
-  if (COVER.logo && !fs.existsSync(COVER.logo)) themeWarn("cover", `表紙のロゴの画像が見つからない（${COVER.logo}）`);
+  if (TH.cover.logo && !fs.existsSync(TH.cover.logo)) themeWarn("cover", `表紙のロゴの画像が見つからない（${TH.cover.logo}）`);
   const THEME_ICON_DIRS = TH.icons.filter(d => { if (fs.existsSync(d)) return true; themeWarn("icons", `アイコンのフォルダが見つからない（${d}）`); return false; });
 
   // ---- 飾りの層（テーマの master）：背景と飾りはスライドマスターに描く。本文の部品の下に敷かれ、PowerPoint でも編集できる ----
@@ -518,7 +550,7 @@ function createDeck(pres, opts = {}) {
   };
   const MASTER = {};
   Object.entries(TH.master).forEach(([type, p]) => {
-    const out = { footer: p.footer, pageNumber: p.pageNumber, nav: p.nav, boxes: {}, objects: [], bgColor: type === "divider" ? C.dark : C.white, bgImage: null };
+    const out = { footer: p.footer, pageNumber: p.pageNumber, nav: p.nav, boxes: {}, objects: [], bgColor: C.white, bgImage: null };
     if (p.background) {
       if (p.background.color !== undefined) out.bgColor = hexOf(p.background.color, out.bgColor);
       if (p.background.image) { if (fs.existsSync(p.background.image)) out.bgImage = p.background.image; else themeWarn("master", `背景の画像が見つからない（${p.background.image}）`); }
@@ -537,6 +569,7 @@ function createDeck(pres, opts = {}) {
       out.objects.push(ob);
     });
     Object.entries(p.boxes || {}).forEach(([name, b]) => { out.boxes[name] = { ...b, ...(b.color !== undefined ? { color: hexOf(b.color, undefined) } : {}) }; });
+    TH.master[type] = { ...p, boxes: out.boxes }; // d.theme.master.cover.boxes などで、build.js が文字の置き場所を読む（色は6桁にそろえてある）
     out.drawn = !!(out.bgImage || (p.background && p.background.color !== undefined) || out.objects.length);
     MASTER[type] = out;
     if (!out.drawn) return;
@@ -554,7 +587,7 @@ function createDeck(pres, opts = {}) {
   const SOLID_SHAPES = new Set(["rect", "roundRect", "ellipse", "parallelogram", "trapezoid", "chevron", "homePlate"]);
   const colorAt = (type, x, y) => {
     const m = MASTER[type];
-    let c = m ? m.bgColor : type === "divider" ? C.dark : C.white;
+    let c = m ? m.bgColor : C.white;
     if (!m) return c;
     if (m.bgImage) { const rd = pngReader(m.bgImage); if (rd) { const p = rd(x / W, y / H); c = blend(c, p, p[3]); } }
     m.objects.forEach(o => {
@@ -642,6 +675,7 @@ function createDeck(pres, opts = {}) {
   const BRAND = opts.brands === false ? {} : { slack: /Slack/, excel: /Excel/, powerpoint: /PowerPoint/, teams: /Teams/, notion: /Notion/, claude: /Claude/, openai: /ChatGPT|Codex|OpenAI/, gemini: /Gemini/, grok: /Grok/, cursor: /Cursor/, github: /GitHub/, zoom: /Zoom/, salesforce: /Salesforce/, hubspot: /HubSpot/, jira: /Jira/, aws: /AWS/, dropbox: /Dropbox/, zapier: /Zapier/, ...(opts.brands || {}) };
   let wordHook = null; // 図の中の文の言い回しの点検（WORDY の定義の後で入れる）
   const noteBrands = text => {
+    if (!figPage) return;
     if (wordHook) wordHook(text);
     if (!page) return;
     const t = typeof text === "string" ? text : Array.isArray(text) ? text.map(r => (r && r.text) || "").join("") : "";
@@ -652,9 +686,10 @@ function createDeck(pres, opts = {}) {
   // ---- 基本の描画 ----
   // 文字：余白0・左上揃えを既定にする（座標がそのまま見た目の位置になる）。書体は Yu Gothic 1つ（5.2）
   // 灰の小さな文（補足）を見つける：14pt 未満・灰か薄い色・8字を超える文。フッター（inFooter）は除く
+  let figPage = true; // 本文のページか。表紙・章扉・区切り（blank）は図ではないので、文字の大きさ・薄い字・製品名の点検をしない
   let inFooter = false; const FAINT_SEEN = new Set();
   const checkFaint = (text, o) => {
-    if (inFooter || !page || !o) return;
+    if (inFooter || !figPage || !page || !o) return;
     const runs = Array.isArray(text) ? text.map(r => ({ t: (r && r.text) || "", fs: (r && r.options && r.options.fontSize) || o.fontSize, c: (r && r.options && r.options.color) || o.color })) : [{ t: String(text), fs: o.fontSize, c: o.color }];
     if (process.env.FAINT_DIAG) runs.forEach(r => { const g = r.c === C.gray || r.c === C.pale || r.c === C.faint; const sz = r.fs ?? 12; if ((g || sz < 12) && r.c !== C.white && r.c !== "FFFFFF" && r.t.trim()) console.log(`DIAG\tP.${page}\t${sz}\t${g ? "gray" : r.c === C.soft ? "soft" : "ink"}\t${new Error().stack.split("\n")[5].trim().replace(/^at /, "").replace(/ \(.*deck-parts\.js:/, ":").replace(/\)$/, "")}\t${r.t.replace(/\n/g, " ").slice(0, 16)}`); });
     runs.forEach(r => {
@@ -666,8 +701,14 @@ function createDeck(pres, opts = {}) {
   const GRAYS = () => [C.gray, C.pale, C.faint];
   const unGray = c => (!inFooter && GRAYS().includes(c) ? C.soft : c);
   const unGrayText = text => (Array.isArray(text) ? text.map(r => (r && r.options && r.options.color ? { ...r, options: { ...r.options, color: unGray(r.options.color) } } : r)) : text);
+  // 表紙・章扉・区切りの置き場所に色の指定が無ければ、地の上で読める色（文字の色か白）を入れておく（build.js が d.theme.master から読んで、そのまま使う）
+  ["cover", "chapter", "divider"].forEach(type => {
+    const boxes = (TH.master[type] || {}).boxes || {};
+    Object.entries(boxes).forEach(([name, b]) => { if (b.color === undefined && [b.x, b.y, b.w, b.h].every(Number.isFinite)) b.color = boxOf(type, name, { color: C.ink }).color; });
+  });
   const BIGF = {}, BIGBOX = {}, CHARTP = {};
-  const noteBig = (text, o) => { if (inFooter || inChrome || !page || !o) return; const runs = Array.isArray(text) ? text.map(r => ({ fs: (r && r.options && r.options.fontSize) || o.fontSize, c: (r && r.options && r.options.color) || o.color, t: (r && r.text) || "" })) : [{ fs: o.fontSize, c: o.color, t: String(text) }]; if (runs.some(r => (r.fs ?? 0) >= 24 && (r.c === C.emph || r.c === C.accent || r.c === C.white || r.c === "FFFFFF") && String(r.t).trim())) { BIGF[page] = (BIGF[page] || 0) + 1; (BIGBOX[page] ??= []).push({ x: o.x, y: o.y, w: o.w, h: o.h, runs }); } };
+  let inPoint = false; // 要点（keyPoint。文字の色のまま）を描く間は、見る所の値に数えない
+  const noteBig = (text, o) => { if (inFooter || inChrome || inPoint || !page || !o) return; const runs = Array.isArray(text) ? text.map(r => ({ fs: (r && r.options && r.options.fontSize) || o.fontSize, c: (r && r.options && r.options.color) || o.color, t: (r && r.text) || "" })) : [{ fs: o.fontSize, c: o.color, t: String(text) }]; if (runs.some(r => (r.fs ?? 0) >= 24 && (r.c === C.emph || r.c === C.accent || r.c === C.white || r.c === "FFFFFF") && String(r.t).trim())) { BIGF[page] = (BIGF[page] || 0) + 1; (BIGBOX[page] ??= []).push({ x: o.x, y: o.y, w: o.w, h: o.h, runs }); } };
   const chartPage = () => { if (page) CHARTP[page] = true; };
   // 見る所の値：36pt（FOCUS_FS）・太字・強調の色（problem なら赤）。グラフの見る所のすぐ隣に置く
   // 見る所の値は、その要素の普通の値の位置に書く（棒なら棒の上、区画なら区画の中）。塗りの上に置くときは onFill で白にする
@@ -675,6 +716,21 @@ function createDeck(pres, opts = {}) {
   const isRange = t => /未満|以上|以下|以内|\d[^\d\s]{0,3}\s*[〜～~]\s*\d/.test(String(t ?? ""));
   const rangeBar = (part, texts) => { const t = texts.find(isRange); if (t !== undefined) warn(`${part}：値が範囲（${t}）。範囲しか分からない値は棒にしない（原稿にある1つの値で比べる形に替えるか、文字で言う）`); };
   const focusValue = (s, text, box, o = {}) => T(s, text, { fontSize: FOCUS_FS, bold: true, color: o.onFill ? C.white : o.problem ? C.accent : C.emph, valign: "middle", wrap: false, h: 0.5, ...box });
+  // 要点：リードなしの資料で、重要なポイントを図の空いた所・指す対象のすぐ隣に大きく書く（28pt・太字・文字の色）。言葉は base の o.point と同じにする（改行は自由）
+  //   box: { x, y, w, h }。o.fs（文字の大きさ。既定 28、下限 20）, o.align（"left"）, o.color（既定 C.ink）, o.valign（"middle"）
+  //   見る所の大きな値（focusValue）とは別に数える。リードありの資料で使ってもよい
+  const POINT_PT = 20; // 要点の文字の下限
+  const keyPoint = (s, text, box, o = {}) => {
+    let fs = o.fs ?? 28;
+    if (fs < POINT_PT) { warn(`要点（keyPoint）の文字が ${fs}pt。${POINT_PT}pt より小さくしない（${POINT_PT}pt で描いた）。入らないなら言葉を縮める`); fs = POINT_PT; }
+    if (![box.x, box.y, box.w, box.h].every(Number.isFinite)) throw new Error("keyPoint：置き場所は { x, y, w, h }（インチ）で渡す");
+    const t = String(text), n = lineCount(t, fs, box.w);
+    if (n * lineH(fs, 1.2) > box.h + 0.05) warn(`要点（「${t.replace(/\n/g, "").slice(0, 14)}…」）が箱に入らない（${n}行で高さ ${(n * lineH(fs, 1.2)).toFixed(2)} > ${box.h.toFixed(2)}）。箱を広げるか、言葉を縮める`);
+    checkWrap(t, fs, box.w);
+    if (box.x < M - 0.05 || box.x + box.w > W - M + 0.05 || box.y < BODY - 0.1 || box.y + box.h > BOTTOM + 0.1) warn(`要点（「${t.replace(/\n/g, "").slice(0, 14)}…」）の箱が、本文の領域（x ${M}〜${(W - M).toFixed(2)}、y ${BODY}〜${BOTTOM}）からはみ出す`);
+    const was = inPoint; inPoint = o.color === undefined;
+    try { return T(s, t, { ...box, fontSize: fs, bold: true, color: o.color ?? C.ink, align: o.align ?? "left", valign: o.valign ?? "middle", lineSpacingMultiple: 1.2 }); } finally { inPoint = was; }
+  };
   // 部品が主役の値を自分で描くときの補助（2026-11-24）。呼ぶ側で値を空にして focusValue を手で置くと、隣の棒・値との重なりを部品が知らないので重なる
   //   focusTH：主役の値の1行の高さ。boxHit：2つの矩形 { x, y, w, h } が重なるか（pad だけ離れていないと重なりとみなす）
   //   liftClear：文字の範囲 r が、ほかの棒・値（obs）に重なる（横は 0.08、縦は pad より近い）なら、dir（-1＝上へ、1＝下へ）へ重ならない所までずらす（r.y を書き換える）。ずらした量を返す
@@ -697,7 +753,7 @@ function createDeck(pres, opts = {}) {
   const minFig = () => Math.min(denseFig ? 16 : 18, FS.body);
   const SMALL_SEEN = new Set(); let smallOK = false, inChrome = false; // inChrome：題・リード・ナビなど、図ではない文字を描く間。smallOK：小さな文字を許す間だけ点検しない（散布図の見る所の点のほかの名前）
   const checkSmall = (text, o) => {
-    if (inFooter || inChrome || smallOK || !page || !o) return;
+    if (inFooter || inChrome || smallOK || !figPage || !page || !o) return;
     const runs = Array.isArray(text) ? text.map(r => ({ t: (r && r.text) || "", fs: (r && r.options && r.options.fontSize) || o.fontSize })) : [{ t: String(text), fs: o.fontSize }];
     const r = runs.find(x => x.fs != null && x.fs < minFig() && x.t.trim());
     if (r && !SMALL_SEEN.has(page)) { SMALL_SEEN.add(page); warn(`図の中に ${r.fs}pt の文字がある（「${r.t.replace(/\n/g, "").slice(0, 14)}」）。図の中の文字は 18pt 以上（密な図だけ 16pt）。入らないなら言葉を縮めるか、項目を減らす`); }
@@ -718,7 +774,7 @@ function createDeck(pres, opts = {}) {
   // ---- ページの記録 ----
   let chapterMark = 0; // setChapter の直後のページに、章の名前（ch<番号>）を付ける
   let plainFoot = false; // 表紙・区切り（nav: false のページ）は、フッターの資料名と線を出さない
-  const track = (s, o = {}, type = "content") => { plainFoot = o.nav === false; page++; SLIDES.push({ s, type, ch: chapterNow, nav: o.nav !== false, charts: 0 }); if (o.key) PAGE[o.key] = page; if (chapterMark) { if (PAGE[`ch${chapterMark}`] === undefined) PAGE[`ch${chapterMark}`] = page; chapterMark = 0; } return s; };
+  const track = (s, o = {}, type = "content") => { plainFoot = o.nav === false; figPage = type === "content"; page++; SLIDES.push({ s, type, ch: chapterNow, nav: o.nav !== false, charts: 0 }); if (o.key) PAGE[o.key] = page; if (chapterMark) { if (PAGE[`ch${chapterMark}`] === undefined) PAGE[`ch${chapterMark}`] = page; chapterMark = 0; } return s; };
   // 現在の章（章ナビで濃くする章）を切り替える。0＝どれも濃くしない
   const setChapter = n => { chapterNow = n; chapterMark = n; };
   // 今のページに名前を付ける（参照の「P.n」に使う。）
@@ -797,25 +853,30 @@ function createDeck(pres, opts = {}) {
   // 補足の sub：使うと知らせる（部品ごとに1回）。要る中身は名前に書き、要らないなら消す
   const SUB_WARNED = new Set();
   const warnSub = where => { if (SUB_WARNED.has(where + page)) return; SUB_WARNED.add(where + page); warn(`${where}に補足の小さな文字（sub）がある。補足は足さない。要る中身は名前に書く（単位は「（万円）」のように名前の後ろに）`); };
+  // 主張を書く場所の呼び名（警告の文に使う）：リードなしの資料では、図の中の要点
+  const SAY = LEAD_ON ? "リード" : "要点（base の o.point と keyPoint）";
+  const APPENDIX = /付録|参考|一覧|目次|アジェンダ/;
   const checkTitle = (t, w = BW, fs0 = FS.title) => {
     if (ACTION) { if (lineCount(t, 20, BW) > 2) warn(`題が2行を超える（${t}）。結論を1文に縮める`); return; }
     if (textW(t, fs0) > w) warn(`タイトルが1行に収まらない（${t}）。冗長な語尾を削る`);
-    if (/。$/.test(t)) warn(`タイトルが文になっている（${t}）。結論の文はリードに置く`);
+    if (/。$/.test(t)) warn(`タイトルが文になっている（${t}）。結論の文は${SAY}に置く`);
     // タイトルは「いまどの話か」の項目名だけ。主張はリードに書く（同じことを、タイトルとリードで2回言わない）
-    if (/[：:、]/.test(t)) warn(`タイトルに要点が入っている（${t}）。タイトルは項目名だけにし、主張はリードに書く`);
+    if (/[：:、]/.test(t)) warn(`タイトルに要点が入っている（${t}）。タイトルは項目名だけにし、主張は${SAY}に書く`);
     else if (em(t) > 14) warn(`タイトルが長い（${t}）。項目名は全角14字まで`);
   };
 
-  // 新しいページ：テーマに飾りがある種類は、そのスライドマスターを使う。無ければ今まで通り（白。区切りは濃い地）
+  // 新しいページ：テーマに飾りがある種類は、そのスライドマスターを使う。無ければ白
   const newSlide = type => {
     if (MASTER[type] && MASTER[type].drawn) return pres.addSlide({ masterName: `DK_${type}` });
     const s = pres.addSlide();
-    s.background = { color: type === "divider" ? C.dark : C.white };
+    s.background = { color: C.white };
     return s;
   };
 
-  // 標準ページ：タイトル・リード・フッター（2.1）。lead は結論（1ページ1メッセージ、2行・70字まで）。o.key＝ページの名前、o.nav:false で章ナビを外す
+  // 標準ページ：タイトル・リード・フッター（2.1）。lead は結論（1ページ1メッセージ、2行・70字まで。リードなしの資料では null）。o.key＝ページの名前、o.nav:false で章ナビを外す
   //   o.focus＝見る所（持ち帰る1つ。「」の中の語はリードで名指しする）。同格の一覧でどれも強調しないなら { none: "同格の一覧（理由）" }
+  //   o.point＝要点（リードなしの資料だけ。lead は null にする）。そのページの重要なポイントを短く1つ（全角20字前後、40字まで）。部品は描かないので、
+  //     図の空いた所・対象のすぐ隣に、同じ言葉を d.keyPoint(s, "…", { x, y, w, h }) で置く。図の中に 20pt 以上で無ければ、書き出しのときに知らせる。リードありの資料では使わない（渡しても何もしない）
   //   o.answers＝そのページが答える読み手の問い（createDeck の questions の文。文字列か配列）　o.evidence＝効果・違いを比べるページの、実例の出どころ（同じ入力に対する実際の出力）
   // リードの言い回しの点検：冗長な文を、短く言い切る文に直す
   //   熟語で縮められる言い回し（[見つける形, 直し方]）。opts.wordy で足す・替える。false で点検しない
@@ -857,10 +918,10 @@ function createDeck(pres, opts = {}) {
   };
   // 主役の大きさ（BIG_PT 以上）で描いた文字：リードの数値が、図の中で大きく出ているかを見る
   const BIG_PT = 24;
-  const bigTexts = (method, a) => {
+  const bigTexts = (method, a, pt = BIG_PT) => {
     const out = [], walk = (t, size) => {
       if (Array.isArray(t)) t.forEach(r => (r && typeof r === "object" ? walk(r.text ?? "", (r.options && r.options.fontSize) ?? size) : walk(r, size)));
-      else if (size >= BIG_PT) out.push(String(t ?? ""));
+      else if (size >= pt) out.push(String(t ?? ""));
     };
     if (method === "addText") walk(a[0], (a[1] && a[1].fontSize) ?? 18);
     if (method === "addTable") (a[0] || []).forEach(row => (row || []).forEach(c => { const o = c && typeof c === "object" && !Array.isArray(c); walk(o ? c.text ?? "" : c, (o && c.options && c.options.fontSize) ?? (a[1] && a[1].fontSize) ?? 18); }));
@@ -1025,6 +1086,9 @@ function createDeck(pres, opts = {}) {
   };
   const CARD_MSG = (n, total = n, rows = 1) => `カード（見出しと説明の箱）を${total > n ? `${total}枚（${n}枚×${rows}段）` : `${n}枚`}横に並べている。1つを言うならその1つを大きく、比べるなら表、順番なら流れで描く`;
   const base = (title, lead, o = {}) => {
+    // リードなしの資料：リードは描かない。要点（o.point）は、書き出しのときに図の文字と照らす
+    const given = lead, point = LEAD_ON || o.point == null ? "" : String(o.point).trim();
+    if (!LEAD_ON) lead = null;
     const navNow = NAV && chapterNow ? NAV.find(n => n.ch === chapterNow || (n.subs || []).includes(chapterNow)) : null;
     if (title == null && navNow && !ACTION) title = navNow.name; // 章立て（nav）を1か所に書けば、タイトルはそこから取る
     // 題の上に小さな章名は出さない（2026-11-27）。今どの話かは、題で分かる
@@ -1032,8 +1096,10 @@ function createDeck(pres, opts = {}) {
     const s = newSlide("content");
     track(s, o);
     FOCUS.push({ page, title, focus: o.focus });
-    const fig = [], big = [], own = [];
-    const entry = { page, title, lead: lead ? String(lead) : "", so: o.so || null, answer: o.answer ? String(o.answer) : "", claim: o.focus !== false, ask: [].concat(o.ask || []).join(" ／ "), fig, big, own, heads: [], cards: [],
+    if (!LEAD_ON && given) warn(`リードなしの資料（lead: false）なのに、base にリードの文がある（「${String(given).replace(/\n/g, "").slice(0, 18)}…」）。描いていない。リードは null にし、要点を短くして base の point に書き換え、keyPoint で図の中に置く`);
+    if (point && em(point.replace(/\s/g, "")) > 40) warn(`要点（point）が長い（全角${Math.ceil(em(point.replace(/\s/g, "")))}字。40字まで）：「${point.replace(/\n/g, "").slice(0, 18)}…」。言うことを1つに絞る`);
+    const fig = [], big = [], own = [], pts = [];
+    const entry = { page, title, lead: lead ? String(lead) : "", so: o.so || null, answer: o.answer ? String(o.answer) : "", claim: o.focus !== false, ask: [].concat(o.ask || []).join(" ／ "), fig, big, own, heads: [], cards: [], point, pts, given: !!given,
       answers: [].concat(o.answers ?? []).map(q => String(q).trim()).filter(Boolean), evidence: o.evidence ? String(o.evidence) : "" };
     LEADS.push(entry);
     s._lead = entry;
@@ -1041,11 +1107,11 @@ function createDeck(pres, opts = {}) {
     recordShapes(s, page);
     // 効果の比較に実例（2026-12-09）：道具や手法の効果・違いを言うページは、同じ入力に対する実際の出力を並べ、出どころを o.evidence に書く
     {
-      const said = `${title || ""}\n${lead || ""}`, m = said.match(EFFECT_WORDS);
+      const said = `${title || ""}\n${lead || point}`, m = said.match(EFFECT_WORDS);
       if (m && !entry.evidence) warn(`効果・違いの比較（「${m[0]}」）に、実例の出どころ（base の o.evidence）が無い。道具や手法の効果を言うページは、同じ入力に対する実際の出力を並べ、出どころを evidence に書く。想定の手順を並べない`);
     }
     // 題・リード・フッター・ナビを除いた、図の文字を控える
-    ["addText", "addTable", "addChart"].forEach(m => { const f = s[m].bind(s); s[m] = (...a) => { if (!inChrome && !inFooter) { fig.push(...figTexts(m, a)); big.push(...bigTexts(m, a)); if (!inBox) own.push(...figTexts(m, a)); } return f(...a); }; });
+    ["addText", "addTable", "addChart"].forEach(m => { const f = s[m].bind(s); s[m] = (...a) => { if (!inChrome && !inFooter) { fig.push(...figTexts(m, a)); big.push(...bigTexts(m, a)); if (point) pts.push(...bigTexts(m, a, POINT_PT).length ? [bigTexts(m, a, POINT_PT).join("")] : []); if (!inBox) own.push(...figTexts(m, a)); } return f(...a); }; });
     const NONE = o.focus && typeof o.focus === "object" && !Array.isArray(o.focus) && "none" in o.focus;
     if (NONE && !String(o.focus.none || "").trim()) warn("強調を描かない宣言（focus: { none }）に、理由が無い。「同格の一覧（何が同格か）」のように、なぜどれも強調しないかを書く");
     if (NONE) NOEMPH.add(page);
@@ -1065,8 +1131,9 @@ function createDeck(pres, opts = {}) {
       };
       if (named.length && !named.some(hit)) warn(`見る所（focus）の「${named.join("」「")}」が、リードに無い。強調する1つは、リードで名指しし、なぜそれかを要素の隣に書く。名指しできないなら、その要素を強調しない（同格の一覧なら focus: { none: "同格の一覧（理由）" }）`);
     }
-    if (title && o.focus === undefined) warn("見る所の宣言がない（base の o.focus に、持ち帰る1つ（最初に目が行くべき要素）を書く。false は、リードが主張を言わないページだけ。同格の一覧でどれも強調しないなら focus: { none: \"同格の一覧（理由）\" }）");
+    if (title && o.focus === undefined) warn("見る所の宣言がない（base の o.focus に、持ち帰る1つ（最初に目が行くべき要素）を書く。false は、" + (LEAD_ON ? "リード" : "ページ") + "が主張を言わないページだけ。同格の一覧でどれも強調しないなら focus: { none: \"同格の一覧（理由）\" }）");
     if (o.focus === false && lead && !/付録|参考|一覧|目次|アジェンダ/.test(String(title || ""))) warn("主張を言うリードがあるのに、見る所がない（focus: false）。持ち帰る1つ（語か数値）を決めて、それがいちばん大きく見える形にする。同格の一覧で、1つだけ強調すると誤解を生むなら focus: { none: \"同格の一覧（理由）\" } と宣言する");
+    if (o.focus === false && point && !APPENDIX.test(String(title || ""))) warn("要点（point）があるのに、見る所がない（focus: false）。持ち帰る1つ（語か数値）を決めて、それがいちばん大きく見える形にする");
     if (title) HEAD_TEXT.add(String(title));
     if (o.sub) HEAD_TEXT.add(String(o.sub));
     // 文字の置き場所（テーマの master.content.boxes で動かせる）
@@ -1102,135 +1169,25 @@ function createDeck(pres, opts = {}) {
     return s;
   };
 
-  // 章扉・区切りの文字を、テーマの置き場所に書く
-  const placed = (s, type, name, text, def, extra = {}) => {
-    if (text === undefined || text === null || text === "") return;
-    const b = boxOf(type, name, def);
-    checkReadable(type, name, b, b.color, String(text), b.size);
-    inChrome = true;
-    T(s, text, { objectName: `dk:${type}:${name}`, x: b.x, y: b.y, w: b.w, h: b.h, fontSize: b.size, color: b.color, ...(b.bold ? { bold: true } : {}), ...(b.align ? { align: b.align } : {}), ...(b.valign ? { valign: b.valign } : {}), ...(b.font && b.font !== F ? { fontFace: b.font } : {}), ...extra });
-    inChrome = false;
-  };
-
-  // 表紙：既定はタイトルと日付だけ（既定7）。経営会議用の報告書だけ kicker（上の小見出し）・sub（副題）・affil（所属）を足す（4.12）
-  // テーマの cover：style（auto＝今の決め方／simple＝題と日付／full＝小見出し・題・短い線・副題・日付と所属）、affil（所属の既定）、logo と logoPos（ロゴの位置）
-  const cover = (o) => {
-    const s = newSlide("cover");
-    track(s, { nav: false, key: o.key }, "cover");
-    const affil = o.affil ?? COVER.affil;
-    const full = COVER.style === "full" ? true : COVER.style === "simple" ? false : (o.kicker || o.sub || affil);
-    const custom = !!(MASTER.cover && Object.keys(MASTER.cover.boxes).length); // テーマで表紙の置き場所を決めている
-    const align = (custom && MASTER.cover.boxes.title && MASTER.cover.boxes.title.align) || "center";
-    const put = (name, text, def, extra = {}) => {
-      if (!text) return;
-      const b = boxOf("cover", name, { align, color: C.ink, valign: "middle", ...def });
-      if (custom) used.forEach(u => {
-        const h1 = Math.min(b.h, lineH(b.size, 1.1)), y1 = b.valign === "top" ? b.y : b.y + (b.h - h1) / 2;
-        if (Math.min(y1 + h1, u.y + u.h) - Math.max(y1, u.y) > 0.05 && Math.min(b.x + b.w, u.x + u.w) - Math.max(b.x, u.x) > 0.1) warnTheme(`cover.${name}.${u.name}`, `表紙の ${name} と ${u.name} が重なる。boxes.${name} か boxes.${u.name} の y を離す`);
-      });
-      { const h1 = Math.min(b.h, lineH(b.size, 1.1)); used.push({ name, x: b.x, w: b.w, h: h1, y: b.valign === "top" ? b.y : b.y + (b.h - h1) / 2 }); }
-      checkReadable("cover", name, b, b.color, text, b.size);
-      inChrome = true;
-      T(s, text, { objectName: `dk:cover:${name}`, x: b.x, y: b.y, w: b.w, h: b.h, fontSize: b.size, color: b.color, align: b.align, valign: b.valign, ...(b.bold ? { bold: true } : {}), ...(b.font && b.font !== F ? { fontFace: b.font } : {}), ...extra });
-      inChrome = false;
-    };
-    // 題が置き場所に1行で収まらないときは、2行分の高さがあれば2行、無ければ下げて1行に保つ
-    const tdef = boxOf("cover", "title", { x: 0, y: full ? 2.6 : 2.75, w: W, h: 1.0, size: FS_DISPLAY.cover });
-    let coverFs = tdef.size;
-    {
-      const wMax = Math.min(tdef.w, BW) * 0.98, was = coverFs;
-      if (!custom) {
-        if (textW(o.title, coverFs) > wMax) coverFs = Math.round(coverFs * 40 / 48);
-      } else if (!String(o.title).includes("\n") && textW(o.title, coverFs) > wMax) {
-        const one = Math.floor(wMax * 72 / em(o.title));
-        const twoOk = tdef.h >= 2 * lineH(coverFs, 1.0) && textW(o.title, coverFs) <= wMax * 1.8 && !hasOrphan(o.title, coverFs, wMax);
-        if (one >= coverFs * 0.7) coverFs = one;
-        else if (!twoOk) coverFs = Math.max(Math.round(coverFs * 0.7), Math.floor(wMax * 1.7 * 72 / em(o.title)));
-      }
-      if (coverFs !== was) warn(`表紙の題が ${was}pt で1行に収まらないため ${coverFs}pt にした（${o.title}）`);
-    }
-    let coverTitle = o.title;
-    if (custom && !String(o.title).includes("\n") && textW(o.title, coverFs) > Math.min(tdef.w, BW) * 0.98) {
-      const t = String(o.title), wMax = Math.min(tdef.w, BW) * 0.98;
-      let best = null;
-      for (let i = 2; i < t.length - 1; i++) {
-        if (!"のとをにへでは、。・：　 ".includes(t[i - 1])) continue;
-        const a = t.slice(0, i).trim(), b = t.slice(i).trim(), longer = Math.max(textW(a, coverFs), textW(b, coverFs));
-        if (longer <= wMax && (!best || longer < best.longer)) best = { text: `${a}\n${b}`, longer };
-      }
-      if (best) coverTitle = best.text;
-    }
-    const left = custom ? { x: tdef.x, w: tdef.w } : { x: 0, w: W };
-    // 置き場所を指定した表紙は、指定のない行を、題の置き場所の上下に順に並べる
-    const used = [], own = (MASTER.cover && MASTER.cover.boxes) || {};
-    const under = tdef.y + tdef.h;
-    const noSubSlot = custom && !!o.sub && !own.sub && own.date?.y !== undefined; // 副題の置き場所が無く、日付の置き場所はある
-    const tight = noSubSlot && own.date.y + 0.9 > H - 0.05; // 日付の置き場所が下端に近い
-    const subY = own.sub?.y ?? (noSubSlot ? own.date.y - (tight ? 0.2 : 0) : custom ? under + 0.1 : 4.1);
-    const dateY = def => (custom ? (full && o.sub ? subY + (own.sub?.h ?? 0.5) + 0.15 : under + 0.15) : def);
-    if (!full) {
-      put("title", coverTitle, { x: 0, y: 2.75, w: W, h: 1.0, size: coverFs, bold: true, font: FHEAD }, { fontSize: coverFs });
-      const dl = [o.date, affil].filter(Boolean).join("　"); // simple でも所属があれば日付の横に
-      put("date", dl, { ...left, y: dateY(4.05), h: 0.4, size: FS.lead, color: C.soft });
-    } else {
-      put("kicker", o.kicker, { ...left, y: custom ? tdef.y - 0.5 : 2.05, h: 0.4, size: 14, bold: true, valign: "top" }, { charSpacing: 4 });
-      put("title", coverTitle, { x: 0, y: 2.6, w: W, h: 1.0, size: coverFs, bold: true, font: FHEAD, valign: "top" }, { fontSize: coverFs });
-      if (!custom) s.addShape(SH.LINE, { objectName: "dk:cover:deco", x: W / 2 - 0.6, y: 3.85, w: 1.2, h: 0, line: { color: "E6F0FA", width: 2.25 } });
-      put("sub", o.sub, { ...left, ...(noSubSlot ? { x: own.date.x, w: own.date.w, align: own.date.align || align } : {}), y: subY, h: tight ? 0.34 : 0.5, size: tight ? 16 : 18, color: MASTER.cover ? C.soft : "666666", valign: "top" });
-      const ownAffil = custom && MASTER.cover.boxes.affil;
-      const ownDate = own.date;
-      if (noSubSlot) MASTER.cover.boxes.date = { ...ownDate, ...(tight ? { y: subY + 0.4, h: 0.3, size: 12, valign: "top" } : { y: ownDate.y + 0.55 }) };
-      put("date", [o.date, ownAffil ? null : affil].filter(Boolean).join("　"), { ...left, y: dateY(5.1), h: 0.4, size: 14, valign: "top" });
-      if (noSubSlot) MASTER.cover.boxes.date = ownDate; // 同じ設定で2枚目の表紙を作るときのために戻す
-      if (ownAffil) put("affil", affil, { ...left, y: dateY(5.1) + 0.45, h: 0.4, size: 14, valign: "top" });
-    }
-    if (COVER.logo && fs.existsSync(COVER.logo)) {
-      const lbx = MASTER.cover && MASTER.cover.boxes.logo;
-      if (lbx) {
-        const b = fitBox(COVER.logo, lbx.w ?? 2.4, lbx.h ?? 0.6), bw = lbx.w ?? b.w;
-        const x = (lbx.x ?? M) + (lbx.align === "right" ? bw - b.w : lbx.align === "center" ? (bw - b.w) / 2 : 0);
-        s.addImage({ objectName: "dk:cover:logo", path: COVER.logo, altText: "ロゴ", x, y: lbx.y ?? 0.5, w: b.w, h: b.h });
-      } else {
-        const pos = COVER.logoPos || "top-left", b = fitBox(COVER.logo, 2.4, 0.6);
-        const x = pos === "top-right" ? W - M - b.w : pos === "center" ? (W - b.w) / 2 : M;
-        const y = pos === "center" ? (full ? (o.kicker ? 1.95 : 2.45) : 2.6) - b.h - 0.1 : 0.5;
-        s.addImage({ objectName: "dk:cover:logo", path: COVER.logo, altText: "ロゴ", x, y, w: b.w, h: b.h });
-      }
-    }
-    footer(s, "cover");
+  // 白紙のページ：表紙（cover）・章扉（chapter）・区切り（divider）・自由に描く本文（content）。文字・線・ロゴ・題は書かない。戻り値の slide に、T・rect・addImage などで資料ごとに描く
+  //   テーマにその種類の飾り（master の背景・画像・帯）があれば、それを敷く。無ければ白。フッターとページ番号は、テーマの決まりどおりに入る
+  //   o.key＝ページの名前、o.ch＝章の番号（今の章を切り替える。章扉と本文は、ページの名前 ch<番号> も付く）、o.nav＝章ナビとフッターの資料名を出すか（既定は、表紙と区切りだけ false）
+  //   文字の置き場所は d.theme.master.cover.boxes（会社のテンプレートから読んだもの）、所属とロゴは d.theme.cover（affil・logo）で読める
+  //   会社の型へ移す（scripts/into_template.py）ときは、文字に objectName を付けると型の欄に入る：dk:cover:title・kicker・sub・date・affil・logo、dk:chapter:num・title・sub、dk:divider:title・sub
+  const blank = (type = "content", o = {}) => {
+    if (!PAGE_TYPES[type]) throw new Error(`blank：ページの種類は ${Object.keys(PAGE_TYPES).join("・")} のどれか（${typeof type === "string" ? type : "1つ目の引数に、種類の名前を書く"}）`);
+    const front = type === "cover" || type === "divider";
+    if (o.ch !== undefined) { if (front) chapterNow = o.ch; else setChapter(o.ch); }
+    const s = newSlide(type);
+    track(s, { key: o.key, nav: o.nav ?? !front }, type);
+    SLIDES[page - 1].blank = true;
+    if (type === "content") recordShapes(s, page); // カードの横並びの点検
+    footer(s, type);
     return s;
   };
-
-  // 章扉：番号と章題だけ（説明・副題は既定で書かない。4.12、10.18）。num の数字を章番号として現在の章に切り替える
-  const chapter = (num, title, o = {}) => {
-    const n = o.ch ?? parseInt(num, 10);
-    if (!Number.isNaN(n)) chapterNow = n;
-    const s = newSlide("chapter");
-    track(s, { key: o.key || `ch${String(num).replace(/\.$/, "")}`, nav: o.nav }, "chapter");
-    // 題の置き場所だけを指定したテーマでは、番号は題の上（上に空きが無ければ下）に置く
-    const cb = (MASTER.chapter && MASTER.chapter.boxes) || {}, ct = cb.title;
-    const numAt = ct && ct.y !== undefined && !cb.num
-      ? { x: ct.x ?? M + 0.4, w: ct.w ?? 3, align: ct.align, y: ct.y >= 1.2 ? ct.y - 0.55 : ct.y + (ct.h ?? 0.9) + 0.7 }
-      : { x: M + 0.4, y: 2.75, w: 3 };
-    placed(s, "chapter", "num", num, { ...numAt, h: 0.5, size: FS_DISPLAY.chapterNum, color: C.gray });
-    placed(s, "chapter", "title", title, { x: M + 0.4, y: 3.25, w: 12.0, h: 0.9, size: em(title) > 26 ? FS_DISPLAY.chapterLong : FS_DISPLAY.chapter, color: C.ink, bold: true, font: FHEAD });
-    placed(s, "chapter", "sub", o.sub, { x: M + 0.4, y: 4.25, w: 12.0, h: 0.8, size: 18, color: C.gray }, { lineSpacingMultiple: 1.3 });
-    footer(s, "chapter");
-    return s;
-  };
-
-  // 区切りページ：紺地に白の題（一覧表示でも切り替わりが分かるように塗る。4.12）。濃紺の全面塗りはここだけ（10.2）
-  const divider = (title, sub, o = {}) => {
-    if (o.ch !== undefined) chapterNow = o.ch;
-    const s = newSlide("divider");
-    track(s, { key: o.key, nav: false }, "divider");
-    // 区切りの地を明るくしたテーマでは、文字を濃い色にする
-    const light = MASTER.divider && MASTER.divider.drawn && contrast(C.white, colorAt("divider", M + 2, 3.45)) < 3;
-    placed(s, "divider", "title", title, { x: M + 0.4, y: 3.0, w: 12.0, h: 0.9, size: FS_DISPLAY.chapter, color: light ? C.ink : C.white, bold: true, font: FHEAD });
-    placed(s, "divider", "sub", sub, { x: M + 0.4, y: 4.0, w: 12.0, h: 0.9, size: FS.lead, color: light ? C.soft : "C9D3E0" }, { lineSpacingMultiple: 1.3 });
-    footer(s, "divider");
-    return s;
-  };
+  // 表紙・章扉・区切りの部品は、2026-12-17 に削除した。型があると、どの資料も同じ表紙になるため
+  const frontPart = name => () => { throw new Error(`${name} は削除した（2026-12-17）。表紙・章扉・区切りに部品は無い。const s = d.blank("${name}") で白紙のページを作り、その上に T・rect・addImage などで資料に合わせて描く`); };
+  const cover = frontPart("cover"), chapter = frontPart("chapter"), divider = frontPart("divider");
 
   // 文章のページの部品（目次・箇条・要点・要約・コンセプト）は、2026-12-17 に部品から削除した。型があると、どの資料も同じ箇条の一覧になり、結論が伝わらないため（summary は 2026-12-09 に削除済み）
   const textPart = (name, date = "2026-12-17") => () => { throw new Error(`${name} は削除した（${date}）。文章のページに部品は無い。T・rect・hline で中身に合わせて描く`); };
@@ -1452,7 +1409,7 @@ function createDeck(pres, opts = {}) {
 
   // ---- 重ね技 ----
   // 前ページと同じ図を同じ関数・同じ座標で描いた上に、白の半透明を重ねて薄くする（transparency 18〜30）。前面に吹き出し・メッセージを置く
-  const overlay0 = (s, x = 0, y = 2.15, w = W, h = BOTTOM + 0.08 - 2.15, transparency = 30) => (ECHOED.add(page), s.addShape(SH.RECTANGLE, { x, y, w, h, fill: { color: PAGE_BG(), transparency }, line: { type: "none" } }));
+  const overlay0 = (s, x = 0, y = topY(2.15), w = W, h = BOTTOM + 0.08 - topY(2.15), transparency = 30) => (ECHOED.add(page), s.addShape(SH.RECTANGLE, { x, y, w, h, fill: { color: PAGE_BG(), transparency }, line: { type: "none" } }));
   const overlay = (...a) => { const was = inDim; inDim = true; try { return overlay0(...a); } finally { inDim = was; } };
   // 前面の吹き出し：白箱に赤 1.25 枠＋弱い影、赤の番号丸、見出し bold＋起きたこと soft。引き出し線で図中の位置（赤の番号丸）を指す（4.8）
   //   o: { x, y, w, h, no, head, body, to: [x, y]（指す位置）, from: [x, y]（線の出どころ。既定は箱の下辺中央）, refKey（右下に「P.n」） , refPrefix }
@@ -1525,7 +1482,7 @@ function createDeck(pres, opts = {}) {
     const hole = typeof o.spot === "function" ? o.spot(r) : o.spot;
     if (hole) {
       // 残す形は、矩形1つか、parts（colBars の span の棒・値・区分名）。横の帯に分け、残す所を除いて覆う
-      const ax = a.x ?? 0, ay = a.y ?? 2.15, aw = a.w ?? W, ah = a.h ?? BOTTOM + 0.08 - 2.15, t = o.transparency ?? 25, pd = 0.06;
+      const ax = a.x ?? 0, ay = a.y ?? topY(2.15), aw = a.w ?? W, ah = a.h ?? BOTTOM + 0.08 - topY(2.15), t = o.transparency ?? 25, pd = 0.06;
       // 複数の段階にまたがる帯（r.spanBands）は、残す所がその幅を丸ごと含むときだけ、帯まで残す（col を並べて渡したときも）
       const withSpan = p => ((r && r.spanBands) || []).reduce((q, b) => (q.x <= b.x + 0.05 && q.x + q.w >= b.x + b.w - 0.05 && q.y + q.h >= b.y - 0.15 && q.y + q.h < b.y + b.h ? { ...q, h: b.y + b.h + 0.06 - q.y } : q), p);
       const hs = (hole.parts || [hole]).map(withSpan).map(p => ({ x: Math.max(ax, p.x - pd), y: Math.max(ay, p.y - pd), x2: Math.min(ax + aw, p.x + p.w + pd), y2: Math.min(ay + ah, p.y + p.h + pd) })).filter(p => p.x2 > p.x && p.y2 > p.y);
@@ -1709,17 +1666,17 @@ function createDeck(pres, opts = {}) {
   // 同じ図の続きページ：1つの図で2つ以上を言うときは、図を1回だけ書き、言うことの数だけページを出す（1ページ1メッセージ）
   //   drawFig: (s, extra) => 部品の戻り値。extra は { only } など、部品の引数に足すもの（例: (s, x) => d.processFlow(s, { ...FLOW, ...x })）
   //   so: { area（覆う範囲。本文の下端を越える図は { y, h } を渡す）, transparency, check（true で覆いと前面を外す。図が動いていないかの確かめ用） }
-  //   戻り値: { page(p), pages([p, ...]) }。p: { title, lead, focus（見る所。必須）, key?, section?,
+  //   戻り値: { page(p), pages([p, ...]) }。p: { title, lead, focus（見る所。必須）, point?（要点。リードなしの資料だけ。lead の代わり）, key?, section?,
   //             plain?（図だけのページ。1枚目の既定）, spot?（見る所の矩形か関数）, only?（部品の only に渡す値）, keep?（(s, r) => 前面に描き直す）, box?（messageBox の引数か、その配列か、図の戻り値から返す関数）,
   //             overlay?（前面に重ねる2つ目の図。frontCard の引数か、図の戻り値から返す関数） }
   //   続きのページは、連続していなくてよい（ロードマップの図を、後ろの資金調達のページでもう一度敷く、など）
   const series = (drawFig, so = {}) => {
     let n = 0, head = null;
     const one = p => {
-      const s = base(p.title, p.lead, { key: p.key, section: p.section, focus: p.focus, ask: p.ask, so: p.so, answer: p.answer, answers: p.answers, evidence: p.evidence });
+      const s = base(p.title, p.lead, { key: p.key, section: p.section, focus: p.focus, ask: p.ask, so: p.so, answer: p.answer, answers: p.answers, evidence: p.evidence, point: p.point });
       // 同じ図の同じ話題を続けるページ（札を重ねず、題も同じ）は、題を1枚目のリードとも照らす
       if (!head) head = s._lead;
-      else if (!p.overlay && s._lead.title === head.title) s._lead.base = head.lead;
+      else if (!p.overlay && s._lead.title === head.title) s._lead.base = head.lead || head.point;
       const first = n++ === 0, front = p.spot || p.only || p.keep || p.box || p.overlay;
       if (p.plain || (first && !front)) return { s, r: drawFig(s, {}) };
       const keep = p.keep ? (s2, r2) => p.keep(s2, r2) : p.only ? s2 => drawFig(s2, { only: p.only }) : undefined;
@@ -1727,7 +1684,7 @@ function createDeck(pres, opts = {}) {
       let card;
       const cardOf = r2 => card || (card = typeof p.overlay === "function" ? p.overlay(r2) : p.overlay);
       if (p.overlay && p.spot) warn("同じ図の続きのページ：overlay と spot を同時に渡さない。元の濃さで残すのは、overlay の from の1か所");
-      if (p.overlay && head !== s._lead) s._lead.under = head.lead;
+      if (p.overlay && head !== s._lead) s._lead.under = head.lead || head.point;
       const spot = p.overlay ? r2 => cardOf(r2).from ?? (typeof p.spot === "function" ? p.spot(r2) : p.spot) : p.spot;
       const r = echo(s, s2 => drawFig(s2, {}), { area: so.area, transparency: so.transparency, check: so.check, spot, keep });
       if (!so.check && p.box) [].concat(typeof p.box === "function" ? p.box(r) : p.box).forEach(b => messageBox(s, b));
@@ -1750,7 +1707,7 @@ function createDeck(pres, opts = {}) {
     const nFV = o.steps.filter(x => x.focusValue).length + o.total.parts.filter(x => x.focusValue).length + (o.total.focusValue ? 1 : 0);
     if (nFV > 1) warn("ウォーターフォール：主役の値（focusValue）は1つだけにする");
     const fvT = (x, y, w, text, valign = "bottom") => T(s, text, { x, y, w, h: 0.62, fontSize: FOCUS_FS, bold: true, color: C.emph, align: "center", valign, wrap: false });
-    const fmt = o.fmt || (v => v.toLocaleString()), base0 = o.base ?? BOTTOM - 0.35, top = o.top ?? 2.95, lblW = o.labelW ?? 2.55;
+    const fmt = o.fmt || (v => v.toLocaleString()), base0 = o.base ?? BOTTOM - 0.35, top = o.top ?? topY(2.95), lblW = o.labelW ?? 2.55;
     const x0 = o.x ?? M, wAll = o.w ?? BW, pre = o.before ? 1 : 0, n = o.steps.length + pre + 1;
     const total = o.total.parts.reduce((a, p) => a + p.value, 0), stepSum = o.steps.reduce((a, p) => a + p.value, 0);
     if (Math.abs(total - stepSum) > 0.5) warn(`ウォーターフォールの累計（${total}）と増分の合計（${stepSum}）が一致しない`);
@@ -1804,7 +1761,7 @@ function createDeck(pres, opts = {}) {
     const fmt = o.fmt || (v => v.toLocaleString()), lw = o.labelW ?? 1.35, x0 = M + lw + 0.08, x1 = o.x1 ?? W - M;
     const st = o.stages, months = st.map(a => a.months), total = months.reduce((a, b) => a + b, 0), um = (x1 - x0) / total;
     const sx = j => x0 + months.slice(0, j).reduce((a, b) => a + b, 0) * um, sw = j => months[j] * um;
-    const fill = o.onFace ? C.white : TINT, hy = o.headY ?? 2.7, hh = 0.5, yT = hy + hh + 0.88, yB = yT + 1.45;
+    const fill = o.onFace ? C.white : TINT, hy = o.headY ?? topY(2.7), hh = 0.5, yT = hy + hh + 0.88, yB = yT + 1.45 + (o.headY === undefined ? BODY0 - BODY : 0); // リードなしで上がった分は、棒の高さに使う
     st.forEach((a, j) => { rect(s, sx(j) + 0.03, hy, sw(j) - 0.06, hh, fill); T(s, `${j + 1}. ${a.name}`, { x: sx(j) + 0.06, y: hy, w: sw(j) - 0.12, h: hh, fontSize: FS.body, bold: true, align: "center", valign: "middle", lineSpacingMultiple: 1.05 }); });
     const mon = a => Object.values(a.parts).reduce((x, y) => x + y, 0), max = Math.max(...st.map(mon)), k = (yB - yT) / max;
     s.addShape(SH.LINE, { x: x0, y: yB, w: x1 - x0, h: 0, line: { color: C.gray, width: 0.75 } });
@@ -1958,7 +1915,7 @@ function createDeck(pres, opts = {}) {
     const G = o.cagr, min = o.min ?? Math.min(0, ...all) * 1.25;
     let max = o.max ?? Math.max(0, ...all) * (G ? 1.55 : 1.12);
     if (G && min < 0) warn("年平均成長率（cagr）は、0 から始まる正の値の棒で見せる");
-    const top = o.top ?? 2.85;
+    const top = o.top ?? topY(2.85);
     const bottom = BOTTOM < 6.6 ? Math.min(o.bottom ?? BOTTOM - 0.6, BOTTOM - 0.6) : o.bottom ?? BOTTOM - 0.6;
     let k = (bottom - top) / (max - min), base = top + max * k;
     const fmt = o.fmt || (v => fmtNum(v, { plus: min < 0 }));
@@ -2106,7 +2063,7 @@ function createDeck(pres, opts = {}) {
     const lw = labelCol("横棒", rows.filter(Boolean).map(r => [r.label, r.strong || r.focusValue ? FS.head : FS.body]), o.labelW);
     const left = X0 + lw + (maxN ? Math.max(valW, fvW(false)) : 0), right = X1 - Math.max(valW, fvW(true));
     const k = (right - left) / (maxP + maxN || 1), Z = left + maxN * k;
-    const ys = []; let y = o.y0 ?? 2.6;
+    const ys = []; let y = o.y0 ?? topY(2.6);
     const units = rows.reduce((a, r) => a + (r ? 1 : 0.5), 0), fill = o.pitch == null && units > 1;
     let { bh, pitch } = barRows("横棒", (END - y) / units, o);
     // 行が少ない（2〜3行）ときは、行の間を広げず、棒を上限まで太くする
@@ -2169,7 +2126,7 @@ function createDeck(pres, opts = {}) {
   //   o.topLabel: i => 文字（棒の上に置く値。合計や主役の区分の割合など、リードで言う数値）, o.x0, o.x1, o.top, o.base, o.max, o.bw
   const ribbonBars = (s, o) => {
     chartPage();
-    const n = o.cats.length, x0 = o.x0 ?? M + 0.6, x1 = o.x1 ?? W - M - 1.9, top = o.top ?? 2.6, base = o.base ?? BOTTOM - 0.4;
+    const n = o.cats.length, x0 = o.x0 ?? M + 0.6, x1 = o.x1 ?? W - M - 1.9, top = o.top ?? topY(2.6), base = o.base ?? BOTTOM - 0.4;
     const tot = i => o.series.reduce((a, sr) => a + sr.values[i], 0);
     const max = o.max ?? Math.max(...o.cats.map((_, i) => tot(i))) * 1.12, k = (base - top) / max, slot = (x1 - x0) / n, bw = o.bw ?? Math.min(0.62, slot * 0.55);
     const bx = i => x0 + i * slot + (slot - bw) / 2;
@@ -2207,8 +2164,8 @@ function createDeck(pres, opts = {}) {
     const colW = o.colW || wts.map(v => avail * v / wts.reduce((a, b) => a + b, 0));
     const colX = colW.map((_, i) => M + colW.slice(0, i).reduce((a, b) => a + b, 0) + gap * i);
     const leaves = []; const walk = (nd, d) => { nd._d = d; if (!nd.children || !nd.children.length) leaves.push(nd); else nd.children.forEach(c => walk(c, d + 1)); }; walk(o.root, 0);
-    const y0 = o.y0 ?? 2.45, y1 = o.y1 ?? BOTTOM + 0.15, lg = o.leafGap ?? 0.06;
-    const lh = Math.min(0.72, (y1 - y0 - lg * (leaves.length - 1)) / leaves.length);
+    const y0 = o.y0 ?? topY(2.45), y1 = o.y1 ?? BOTTOM + 0.15, lg = o.leafGap ?? 0.06;
+    const lh = Math.min(grow(0.72), (y1 - y0 - lg * (leaves.length - 1)) / leaves.length);
     leaves.forEach((lf, i) => { lf._y = y0 + i * (lh + lg); lf._h = lh; });
     const place = nd => { if (nd.children && nd.children.length) { nd.children.forEach(place); const a = nd.children[0], b = nd.children[nd.children.length - 1]; const top = a._y, bot = b._y + b._h; const h = Math.min(bot - top, Math.max(lh, o.nodeH ?? 0.9)); nd._h = h; nd._y = (top + bot) / 2 - h / 2; } }; place(o.root);
     if (o.heads) o.heads.forEach((t, i) => i < D && T(s, t, { x: colX[i], y: y0 - 0.38, w: colW[i], h: 0.3, fontSize: FS.block, bold: true, color: C.gray, valign: "bottom", wrap: false }));
@@ -2253,14 +2210,14 @@ function createDeck(pres, opts = {}) {
     const walk = (nd, d) => { nd._d = d; all.push(nd); if (nd.children && nd.children.length) nd.children.forEach(c => walk(c, d + 1)); else leaves.push(nd); };
     walk(o.root, 0);
     const foc = all.filter(n => n.problem || n.strong);
-    if (!foc.length) warn("KPIツリーに見る所が無い。リードで言う指標の1つに problem（悪い所）か strong（効く所）を付ける");
+    if (!foc.length) warn("KPIツリーに見る所が無い。" + SAY + "で言う指標の1つに problem（悪い所）か strong（効く所）を付ける");
     if (foc.length > 1) warn(`KPIツリーの見る所が ${foc.length} つある。1つにする`);
-    if (leaves.length > 6) warn(`KPIツリーの葉が ${leaves.length} 個ある。6個までにする（リードに効く枝だけを分解する）`);
+    if (leaves.length > 6) warn(`KPIツリーの葉が ${leaves.length} 個ある。6個までにする（${SAY}に効く枝だけを分解する）`);
     if (D > 4) warn(`KPIツリーが ${D} 段ある。4段までにする`);
-    const y0 = o.y0 ?? 2.4, y1 = o.y1 ?? BOTTOM + 0.1, n = leaves.length;
-    const bh = Math.min(1.05, (y1 - y0 - 0.14 * (n - 1)) / n);
+    const y0 = o.y0 ?? topY(2.4), y1 = o.y1 ?? BOTTOM + 0.1, n = leaves.length;
+    const bh = Math.min(grow(1.05), (y1 - y0 - 0.14 * (n - 1)) / n);
     if (bh < 0.9) warn(`KPIツリーの箱が低い（${bh.toFixed(2)}）。値が入らないので、葉を減らす`);
-    const lg = n > 1 ? Math.min(0.45, (y1 - y0 - n * bh) / (n - 1)) : 0, used = n * bh + (n - 1) * lg, top = y0 + (y1 - y0 - used) / 2;
+    const lg = n > 1 ? Math.min(grow(0.45), (y1 - y0 - n * bh) / (n - 1)) : 0, used = n * bh + (n - 1) * lg, top = y0 + (y1 - y0 - used) / 2;
     leaves.forEach((lf, i) => { lf._y = top + i * (bh + lg); });
     const place = nd => { if (nd.children && nd.children.length) { nd.children.forEach(place); const a = nd.children[0], b = nd.children[nd.children.length - 1]; nd._y = (a._y + b._y) / 2; } };
     place(o.root);
@@ -2305,11 +2262,11 @@ function createDeck(pres, opts = {}) {
   const raciTable = (s, o) => {
     const roles = o.roles, rows = o.rows, nr = rows.length;
     if (roles.length > 6) warn(`役割の分担の担当が ${roles.length} 列ある。6列までにする`);
-    if (nr > 8) warn(`役割の分担の作業が ${nr} 行ある。8行までにする（リードに効く作業だけ残す）`);
+    if (nr > 8) warn(`役割の分担の作業が ${nr} 行ある。8行までにする（${SAY}に効く作業だけ残す）`);
     const lfs = FS.block, noteOf = r => r.note || (r.marks.filter(k => k === "A").length === 0 ? "決定者が不在" : `決定者が${r.marks.filter(k => k === "A").length}人`);
     const lw = o.labelW ?? Math.max(2.4, ...rows.map(r => textW(r.name, lfs) + (r.problem ? textW(noteOf(r), FS.body) + 0.3 : 0))) + 0.3;
     const x0 = M + lw, cw = (W - M - x0) / roles.length, colX = j => x0 + j * cw + cw / 2;
-    const y0 = o.y0 ?? 2.8, rh = Math.min(0.72, (BOTTOM + 0.1 - y0) / nr), ph = Math.min(0.44, rh - 0.14), pw = Math.min(1.0, cw - 0.2);
+    const y0 = o.y0 ?? topY(2.8), rh = Math.min(grow(0.72), (BOTTOM + 0.1 - y0) / nr), ph = Math.min(0.44, rh - 0.14), pw = Math.min(1.0, cw - 0.2);
     const WORD = { A: "決定", R: "担当", C: "相談", I: "共有" };
     const hasProblem = rows.some(r => r.problem);
     // [塗り, 字, 枠, 枠の太さ]。強調の色は、問題の行が無いときの「決定」だけ
@@ -2370,9 +2327,9 @@ function createDeck(pres, opts = {}) {
       return x0 + (i + frac) * mw;
     };
     const nG = o.groups.length, nT = o.groups.reduce((a, g) => a + g.tasks.length, 0);
-    const y0 = o.y0 ?? 2.25, headH = 0.6, top = y0 + headH + 0.04, avail = BOTTOM + 0.15 - top;
+    const y0 = o.y0 ?? topY(2.25), headH = 0.6, top = y0 + headH + 0.04, avail = BOTTOM + 0.15 - top;
     const k = avail / (nT + nG * 1.15 + (nG - 1) * 0.35);
-    const rh = o.rowH ?? Math.min(0.34, k), gh = o.groupH ?? Math.min(0.38, k * 1.15), gsep = Math.min(0.12, k * 0.35);
+    const rh = o.rowH ?? Math.min(grow(0.34), k), gh = o.groupH ?? Math.min(grow(0.38), k * 1.15), gsep = Math.min(0.12, k * 0.35);
     const color = o.color || C.ink;
     // 行の高さが文字（作業名 FS.body・グループ名 FS.block）の1行より低いと、上下の行の文字が重なる
     if (rh < lineH(tfs, 1.0) - 0.005) warn(`ガントの作業の行の高さ ${rh.toFixed(2)} が、文字（${tfs}pt、${lineH(tfs, 1.0).toFixed(2)}）より低い。作業を減らすか、グループごとに2枚に分ける`);
@@ -2483,7 +2440,7 @@ function createDeck(pres, opts = {}) {
         xs.forEach((q, j) => { const w = q[1] + (flex.includes(j) ? add : 0); xs[j] = [nx, w]; nx += w + cg; });
         cx = nx;
       } }
-    const right = Math.min(x0 + wAll, cx - cg + pad), y0 = o.y ?? 2.95, hasTag = o.cols.some(c => c.tag), rg = o.rowGap ?? 0.05, gsp = 0.14;
+    const right = Math.min(x0 + wAll, cx - cg + pad), y0 = o.y ?? topY(2.95), hasTag = o.cols.some(c => c.tag), rg = o.rowGap ?? 0.05, gsp = 0.14;
     const numLike = c => typeof c === "number" || (c != null && (typeof c !== "object" || (!isEval(c) && c.bar == null)) && /^[-−+±]?[\d,.]+%?$/.test(textOf(c)));
     const colAlign = o.cols.map((c, j) => c.align || (o.rows.length && o.rows.every(r => numLike(r.cells[j])) ? "right" : "left"));
     // 表は、一目で比べるためのもの。セルに文字を入れない（全部読まないと分からない表は、表の意味をなさない）
@@ -2499,8 +2456,8 @@ function createDeck(pres, opts = {}) {
       const kindOf = r => r.cells.every(c => c == null || numLike(c)) ? "数値" : r.cells.some(isMark) ? "評価の印" : "語";
       const kinds = [...new Set(o.rows.map(kindOf))];
       if (kinds.length > 1) warn(`表の行ごとに、中身の種類が違う（${kinds.join("・")}）。1つの表には同じ種類の値だけを入れる`);
-      if (o.judge) warn("表に「判断」の行がある。文字の行なので、結論はリードに書く");
-      if (o.note) warn("表の横に注記（o.note）がある。結論の言い直しは置かず、リードに書く"); }
+      if (o.judge) warn("表に「判断」の行がある。文字の行なので、結論は" + SAY + "に書く");
+      if (o.note) warn("表の横に注記（o.note）がある。結論の言い直しは置かず、" + SAY + "に書く"); }
     // 決め手のセル（focus）の文字の大きさ：数値は 20pt、短い語（全角12字まで）は本文＋3pt、長い文は本文のまま
     const focusFsOf = c => !(c && typeof c === "object" && c.focus) ? fs : numLike(c) ? 22 : em(textOf(c)) <= 12 ? fs + 3 : fs;
     // 行の高さ：中身の行数から決める（1行 0.44、ハーベイボール＋根拠 0.48、2行 0.66 前後）。空きが出ても引き伸ばすのは 0.62 まで
@@ -2517,7 +2474,7 @@ function createDeck(pres, opts = {}) {
     const natural = rows.reduce((a, x) => a + x.h, 0) + fixedH;
     // 余った高さは、行に等しく配って本文の下端まで使う（1行の高さは 1.1 まで）
     const spare = Math.max(0, (o.bottom ?? BOTTOM) - y0 - natural - 0.05) / Math.max(1, rows.length);
-    rows.forEach(x => { x.h = Math.max(x.h, Math.min(1.8, x.h + spare)); });
+    rows.forEach(x => { x.h = Math.max(x.h, Math.min(grow(1.8), x.h + spare)); });
     const jH = judgeH;
     // 見出し：選択肢名は 16pt bold（推奨の列は ink、他は soft）。単位は2行目に 9.5pt gray。札は見出しの上
     const headY = y0 - 0.66;
@@ -2604,7 +2561,7 @@ function createDeck(pres, opts = {}) {
     if (o.note) {
       const nx = right + 0.4, nw = x0 + wAll - nx;
       const noteW = Math.max(...String(o.note.head).split("\n").map(l => textW(l, FS.block))); // 改行した結論は、いちばん長い行で見る
-      if (nw < 2.0) warn("表の横に、結論を置く幅が無いので、結論を描いていない（列を減らすか、結論はリードに書く）");
+      if (nw < 2.0) warn("表の横に、結論を置く幅が無いので、結論を描いていない（列を減らすか、結論は" + SAY + "に書く）");
       else if (noteW > nw - 0.05) warn(`表の横の結論が折り返す（1行は全角${Math.floor((nw - 0.05) * 72 / FS.block)}字まで。言葉を縮めるか "\\n" で折る）`);
       if (nw >= 2.0) T(s, [{ text: o.note.head, options: { fontSize: FS.block, bold: true, color: C.ink, breakLine: !!o.note.body } }, ...(o.note.body ? [{ text: " ", options: { fontSize: 6, breakLine: true } }, { text: o.note.body, options: { fontSize: FS.body, color: C.soft } }] : [])],
         { x: nx, y: headY, w: nw, h: bottom - headY, valign: "middle", lineSpacingMultiple: 1.25 });
@@ -3046,7 +3003,7 @@ function createDeck(pres, opts = {}) {
     const months = monthList(o.from, o.to), rows = o.rows || [{ events: o.events }], hasLabel = rows.some(r => r.label);
     const lw = hasLabel ? Math.max(o.labelW ?? 1.45, labelCol("時期の点の図", rows.map(r => r.label || ""), o.labelW, FS.head, 2.4)) : 0, x0 = M + lw + (hasLabel ? 0.1 : 0), x1 = W - M, mw = (x1 - x0) / months.length;
     const xOf = p => { const [y, m] = p.split(".").map(Number), i = months.findIndex(([yy, mm]) => yy === y && mm === m); if (i < 0) throw new Error(`eventTimeline: ${p} は ${o.from}〜${o.to} の外`); return x0 + (i + 0.5) * mw; };
-    const y0 = o.y0 ?? 2.3, levels = o.levels ?? 3, step = 0.36, need = 0.2 + levels * step + 0.15;
+    const y0 = o.y0 ?? topY(2.3), levels = o.levels ?? 3, step = 0.36, need = 0.2 + levels * step + 0.15;
     const rowsTop = y0 + 0.4, avail = (o.bottom ?? BOTTOM) - rowsTop, rowH = Math.max(need, avail / rows.length);
     if (need * rows.length > avail + 0.05) warn("時期の点の図：行が本文の下端を超える（段の数か行を減らす）");
     const axisY = i => rowsTop + i * rowH + (rowH - need) / 2 + 0.12, last = rowsTop + rows.length * rowH;
@@ -3112,7 +3069,7 @@ function createDeck(pres, opts = {}) {
     const cw = (wAll - cg * (n - 1)) / n, colX = i => x0 + i * (cw + cg);
     const states = o.states || [{ key: "new", label: "今回身についた", style: "frame" }, { key: "tried", label: "経験した（再現性はまだない）", style: "dashed" }, { key: "base", label: "以前から", style: "plain" }];
     const stOf = k => states.find(t => t.key === k) || (warn(`状態のマップ：状態 ${k} が states に無い`), states[0]);
-    const y0 = o.y0 ?? 2.6, y1 = o.bottom ?? BOTTOM, ih = o.itemH ?? 0.5, ig = o.itemGap ?? 0.08, pad = 0.08, inset = 0.05, fz = o.fs ?? FS.body;
+    const y0 = o.y0 ?? topY(2.6), y1 = o.bottom ?? BOTTOM, ih = o.itemH ?? grow(0.5), ig = o.itemGap ?? 0.08, pad = 0.08, inset = 0.05, fz = o.fs ?? FS.body;
     const look = style => style === "frame" ? { fill: C.white, line: { color: C.emph, width: 1.25 }, color: C.ink, bold: true }
       : style === "dashed" ? { fill: null, line: { color: C.gray, width: 1, dashType: "dash" }, color: C.gray, bold: false }
       : style === "fill" ? { fill: TINT_STRONG, line: null, color: C.ink, bold: true }
@@ -3338,7 +3295,7 @@ function createDeck(pres, opts = {}) {
     if (n < 3 || n > 6) warn(`循環図：工程は3〜6つにする（${n}）`);
     checkOneEm(st, "循環図");
     const y0 = o.y0 ?? BODY, bottom = o.bottom ?? BOTTOM;
-    const R = o.R ?? Math.min(2.1, (bottom - y0) / 2 - 0.04), thick = o.thick ?? 0.62, r = R - thick, rm = R - thick / 2;
+    const R = o.R ?? Math.min(grow(2.1), (bottom - y0) / 2 - 0.04), thick = o.thick ?? 0.62, r = R - thick, rm = R - thick / 2;
     const cx = o.cx ?? W / 2, cy = o.cy ?? (y0 + bottom) / 2;
     const span = 360 / n, deg = v => v * 180 / Math.PI, gapD = deg(0.08 / rm), tipD = deg((o.tip ?? 0.26) / rm);
     const midOf = (off, i) => off + i * span + (span - gapD + tipD) / 2;
@@ -3829,7 +3786,7 @@ function createDeck(pres, opts = {}) {
     const ser = o.series, n = o.cats.length, fmt = o.fmt || (v => fmtNum(v));
     const FV = o.focusValue, isFV = (j, i) => !!FV && FV[0] === j && FV[1] === i;
     if (FV && (!ser[FV[0]] || ser[FV[0]].values[FV[1]] == null)) warn(`折れ線：主役の値（focusValue: [${FV}]）の点が無い`);
-    const lw = o.labelW ?? 1.9, x0 = o.x0 ?? M + 0.5, x1 = o.x1 ?? W - M - lw - 0.2, top = o.top ?? 2.85, bottom = o.bottom ?? BOTTOM - 0.4;
+    const lw = o.labelW ?? 1.9, x0 = o.x0 ?? M + 0.5, x1 = o.x1 ?? W - M - lw - 0.2, top = o.top ?? topY(2.85), bottom = o.bottom ?? BOTTOM - 0.4;
     // 折れ線は3本まで。推計（予測）が何本もあるときは、線を引かず、推計の幅（range）の帯で見せる（2026-11-24）
     if (ser.length > 3) warn(`折れ線が ${ser.length} 本ある。3本までにする。推計がいくつもあるときは、o.range（推計の幅の帯）で見せる`);
     const R = o.range, all = ser.flatMap(sr => sr.values.filter(v => v != null)).concat((o.targets || []).map(t => t.value)).concat(R ? [...R.low, ...R.high].filter(v => v != null) : []);
@@ -3908,7 +3865,7 @@ function createDeck(pres, opts = {}) {
   //   o.x0, o.x1, o.top, o.bottom, o.max, o.fmt, o.labelW（1.9）, o.catEvery
   const areaChart = (s, o) => {
     const ser = o.series, n = o.cats.length, fmt = o.fmt || (v => fmtNum(v));
-    const lw = o.labelW ?? 1.9, x0 = o.x0 ?? M + 0.5, x1 = o.x1 ?? W - M - lw - 0.2, top = o.top ?? 2.85, bottom = o.bottom ?? BOTTOM - 0.4;
+    const lw = o.labelW ?? 1.9, x0 = o.x0 ?? M + 0.5, x1 = o.x1 ?? W - M - lw - 0.2, top = o.top ?? topY(2.85), bottom = o.bottom ?? BOTTOM - 0.4;
     const tot = i => ser.reduce((a, sr) => a + sr.values[i], 0);
     const max = o.max ?? Math.max(...o.cats.map((_, i) => tot(i))) * 1.1, step = (x1 - x0) / (n - 1);
     const xOf = i => x0 + i * step, yOf = v => bottom - v / max * (bottom - top);
@@ -3938,7 +3895,7 @@ function createDeck(pres, opts = {}) {
   //   戻り値: { bx(i), seg[i][j]=[上, 下], bw, slot, base }
   const stackBars = (s, o) => {
     const n = o.cats.length, ser = o.series, pct = !!o.pct, lw = o.labelW ?? 1.8;
-    const top = o.top ?? 2.85, base = o.base ?? BOTTOM - 0.4;
+    const top = o.top ?? topY(2.85), base = o.base ?? BOTTOM - 0.4;
     const tot = i => ser.reduce((a, sr) => a + sr.values[i], 0);
     const max = pct ? 1 : (o.max ?? Math.max(...o.cats.map((_, i) => tot(i))) * 1.08);
     const { bw, slot, x0 } = colSlot("積み上げ縦棒", { x0: o.x0 ?? M, x1: o.x1 ?? W - M - lw, n, bw: o.bw, needW: Math.max(...o.cats.map(c => textW(c, FS.body))) + 0.25, right: lw });
@@ -3969,7 +3926,7 @@ function createDeck(pres, opts = {}) {
   const hStackBars = (s, o) => {
     const rows = o.rows, ser = o.series, rw = o.right ? Math.max(1.0, textW(o.right.head, FS.note) + 0.1, ...o.rows.map(r => textW(o.right.value(r), FS.head) + 0.1)) : 0; // 右端の列は中身の幅
     const lw = labelCol("横の積み上げ", rows.map(r => [r.label, r.strong ? FS.block : FS.body]), o.labelW);
-    const x0 = M + lw, x1 = W - M - rw - (o.right ? 0.25 : 0), y0 = o.y0 ?? 2.95;
+    const x0 = M + lw, x1 = W - M - rw - (o.right ? 0.25 : 0), y0 = o.y0 ?? topY(2.95);
     const { bh, pitch } = barRows("横の積み上げ", (BOTTOM - y0) / rows.length, o);
     const pf = o.pctFmt || (r => Math.round(r * 100) + "%"), heads = [];
     rows.forEach((r, i) => {
@@ -4003,7 +3960,7 @@ function createDeck(pres, opts = {}) {
   //   戻り値: { col(i) => { x, w, seg[j]=[上, 下] } }
   const mekko = (s, o) => {
     const cols = o.cols, pl = o.players, lw = o.labelW ?? 1.8;
-    const x0 = o.x0 ?? M + 0.1, x1 = o.x1 ?? W - M - lw, top = o.top ?? (o.share ? 2.95 : 2.75), base = o.base ?? BOTTOM - 0.45, gap = o.gap ?? 0.05;
+    const x0 = o.x0 ?? M + 0.1, x1 = o.x1 ?? W - M - lw, top = o.top ?? topY(o.share ? 2.95 : 2.75), base = o.base ?? BOTTOM - 0.45, gap = o.gap ?? 0.05;
     const total = cols.reduce((a, c) => a + c.size, 0), uw = (x1 - x0 - gap * (cols.length - 1)) / total;
     const sf = o.sizeFmt || (v => fmtNum(v)), pf = o.pctFmt || (r => Math.round(r * 100) + "%");
     let x = x0; const out = [];
@@ -4032,20 +3989,27 @@ function createDeck(pres, opts = {}) {
   //   o.items: [{ name, value, strong?, color? }], o.x, o.y（2.6）, o.w, o.h（本文の下端まで）, o.gap（白い溝 0.05）, o.fmt, o.pctFmt
   //   戻り値: { cell(name) => { x, y, w, h } }
   const treemap = (s, o) => {
-    const x = o.x ?? M, y = o.y ?? 2.6, w = o.w ?? BW, h = o.h ?? BOTTOM - y, gap = o.gap ?? 0.05;
+    const x = o.x ?? M, y = o.y ?? topY(2.6), w = o.w ?? BW, h = o.h ?? BOTTOM - y, gap = o.gap ?? 0.05;
     const items = o.items.slice().sort((a, b) => b.value - a.value), total = items.reduce((a, b) => a + b.value, 0);
     const fmt = o.fmt || (v => fmtNum(v)), pf = o.pctFmt || (r => Math.round(r * 100) + "%");
     const worst = (row, side, sc) => { const ar = row.map(r => r.value * sc), sum = ar.reduce((a, b) => a + b, 0); return Math.max(...ar.map(a => Math.max(side * side * a / (sum * sum), sum * sum / (side * side * a)))); };
-    const cells = []; let box = { x, y, w, h }, rest = items;
-    while (rest.length) {
-      const remain = rest.reduce((a, b) => a + b.value, 0), sc = box.w * box.h / remain, side = Math.min(box.w, box.h);
-      const row = [rest[0]];
-      while (row.length < rest.length && worst([...row, rest[row.length]], side, sc) <= worst(row, side, sc)) row.push(rest[row.length]);
-      const thick = row.reduce((a, b) => a + b.value, 0) * sc / side, vert = box.w >= box.h; let off = 0;
-      row.forEach(r => { const len = r.value * sc / thick; cells.push(vert ? { it: r, x: box.x, y: box.y + off, w: thick, h: len } : { it: r, x: box.x + off, y: box.y, w: len, h: thick }); off += len; });
-      box = vert ? { x: box.x + thick, y: box.y, w: box.w - thick, h: box.h } : { x: box.x, y: box.y + thick, w: box.w, h: box.h - thick };
-      rest = rest.slice(row.length);
-    }
+    // 敷き詰め。f：区画を横長にする倍率（縦に f 倍した枠へ敷き詰め、高さを戻す。面積の比は変わらない）
+    const lay = f => {
+      const cells = []; let box = { x, y, w, h: h * f }, rest = items;
+      while (rest.length) {
+        const remain = rest.reduce((a, b) => a + b.value, 0), sc = box.w * box.h / remain, side = Math.min(box.w, box.h);
+        const row = [rest[0]];
+        while (row.length < rest.length && worst([...row, rest[row.length]], side, sc) <= worst(row, side, sc)) row.push(rest[row.length]);
+        const thick = row.reduce((a, b) => a + b.value, 0) * sc / side, vert = box.w >= box.h; let off = 0;
+        row.forEach(r => { const len = r.value * sc / thick; cells.push(vert ? { it: r, x: box.x, y: box.y + off, w: thick, h: len } : { it: r, x: box.x + off, y: box.y, w: len, h: thick }); off += len; });
+        box = vert ? { x: box.x + thick, y: box.y, w: box.w - thick, h: box.h } : { x: box.x, y: box.y + thick, w: box.w, h: box.h - thick };
+        rest = rest.slice(row.length);
+      }
+      return f === 1 ? cells : cells.map(c => ({ ...c, y: y + (c.y - y) / f, h: c.h / f }));
+    };
+    // リードなしでは枠が高く、正方形に近づけると小さい区画が細くなる。名前が入らない区画があれば、横長に敷き詰め直す
+    const named = cs => cs.every(c => textW(c.it.name, FS.body) <= c.w - gap - 0.2 && c.h - gap >= 0.62);
+    const cells = LEAD_ON ? lay(1) : [1, 1.25, 1.5, 1.8, 2.2].map(lay).find(named) || lay(1);
     const map = {};
     cells.forEach(c => {
       const it = c.it, fill = it.strong ? C.emph : (it.color || C.bar), cx = c.x + gap / 2, cy = c.y + gap / 2, cw = c.w - gap, chh = c.h - gap;
@@ -4069,11 +4033,11 @@ function createDeck(pres, opts = {}) {
   //   戻り値: { cx, cy, r, mid(i)（区分の中央の角度） }
   const pieChart = (s, o) => {
     ROUND.add(page); // 丸い図は、幅は求めず高さを見る
-    const items = o.items, tot = items.reduce((a, b) => a + b.value, 0), r = o.r ?? 1.95, cx = o.cx ?? W / 2, cy = o.cy ?? 4.6, lw = o.labelW ?? 2.9;
+    const items = o.items, tot = items.reduce((a, b) => a + b.value, 0), r = o.r ?? 1.95 + (o.cy === undefined ? (BODY0 - BODY) / 2 : 0), cx = o.cx ?? W / 2, cy = o.cy ?? midY0(4.6), LT = topY(2.55), lw = o.labelW ?? 2.9;
     if (items.length > 5) warn(`円グラフの区分が${items.length}つある。5つまでにする（小さい区分は「その他」にまとめるか、hBars・treemap にする）`);
     if (items.some((it, i) => i && !it.other && it.value > items[i - 1].value)) warn("円グラフの区分が大きい順に並んでいない");
     // 見る所の区分を strong で強調の色に（2026-11-25）。リードが合計（上位4社の69%など）を言うときは、その合計に入る区分をすべて strong にし、残りは灰
-    if (!items.some(it => it.strong)) warn("円グラフの見る所の区分が無い。リードが言う区分（合計を言うなら、その合計に入る区分すべて）に strong を付け、強調の色で塗る。ほかは灰（色を手で全部同じにしない）");
+    if (!items.some(it => it.strong)) warn("円グラフの見る所の区分が無い。" + SAY + "が言う区分（合計を言うなら、その合計に入る区分すべて）に strong を付け、強調の色で塗る。ほかは灰（色を手で全部同じにしない）");
     if (o.colors && items.some(it => it.strong)) warn("円グラフに colors と strong を両方渡している。見る所は strong に任せ、colors は渡さない");
     const pf = o.fmt || (it => Math.round(it.value / tot * 100) + "%");
     let a = 270; const mids = [];
@@ -4089,12 +4053,12 @@ function createDeck(pres, opts = {}) {
     [true, false].forEach(side => {
       const L = labs.filter(l => l.right === side);
       const hMax = Math.max(0.58, ...L.map(l => l.h));
-      const lo = 2.55 + (L.length ? L.reduce((a, l) => (l.y < a.y ? l : a)).h / 2 : 0), hi = BOTTOM - (L.length ? L.reduce((a, l) => (l.y > a.y ? l : a)).h / 2 : 0);
-      if (L.every(l => Math.abs(l.h - hMax) < 0.005)) chSpread(L, hMax + 0.06, 2.55 + hMax / 2, BOTTOM - hMax / 2); // 高さがそろうときは今まで通り
+      const lo = LT + (L.length ? L.reduce((a, l) => (l.y < a.y ? l : a)).h / 2 : 0), hi = BOTTOM - (L.length ? L.reduce((a, l) => (l.y > a.y ? l : a)).h / 2 : 0);
+      if (L.every(l => Math.abs(l.h - hMax) < 0.005)) chSpread(L, hMax + 0.06, LT + hMax / 2, BOTTOM - hMax / 2); // 高さがそろうときは今まで通り
       else chSpreadH(L, lo, hi);
       const tot = L.reduce((a, l) => a + l.h + 0.06, 0) - 0.06;
-      if (tot > BOTTOM - 2.55 + 0.05) warn(`円グラフの${side ? "右" : "左"}のラベル（注を含めて ${tot.toFixed(2)}）が本文の高さに入らない。注を短くするか、注を主役の区分だけにする`);
-      L.forEach(l => { if (l.y - l.h / 2 < 2.5 || l.y + l.h / 2 > BOTTOM + 0.05) warn(`円グラフのラベル（${l.it.name}）が本文の領域からはみ出す`); });
+      if (tot > BOTTOM - LT + 0.05) warn(`円グラフの${side ? "右" : "左"}のラベル（注を含めて ${tot.toFixed(2)}）が本文の高さに入らない。注を短くするか、注を主役の区分だけにする`);
+      L.forEach(l => { if (l.y - l.h / 2 < LT - 0.05 || l.y + l.h / 2 > BOTTOM + 0.05) warn(`円グラフのラベル（${l.it.name}）が本文の領域からはみ出す`); });
       L.forEach(l => {
         // 引出線：区分の縁 → ラベルと同じ高さで円の外の点 → ラベル（円の中を横切らない）
         const ex = cx + l.c * (r + 0.04), ey = cy + l.sn * (r + 0.04), R2 = r + 0.16, dy = l.y - cy;
@@ -4129,8 +4093,8 @@ function createDeck(pres, opts = {}) {
     checkOneEm(o.rows, "ブレット");
     const rows = o.rows, lw = labelCol("ブレット", o.rows.map(r => r.label), o.labelW, FS.block), heads = o.heads || ["実績", "目標", "達成率"];
     const fmt = o.fmt || ((v, r) => fmtNum(v) + (r.unit || ""));
-    const cw = Math.max(1.15, ...o.rows.flatMap(r => [textW(fmt(r.value, r), FS.head) + 0.2, textW(fmt(r.target, r), FS.body) + 0.2]), ...heads.map(h => textW(h, FS.note) + 0.15)), x0 = M + lw, x1 = W - M - cw * heads.length - 0.35, y0 = o.y0 ?? 2.95;
-    const pitch = o.pitch ?? Math.min(0.72, (BOTTOM - y0) / rows.length), bh = Math.min(0.44, pitch * 0.66), rowY = i => y0 + i * pitch;
+    const cw = Math.max(1.15, ...o.rows.flatMap(r => [textW(fmt(r.value, r), FS.head) + 0.2, textW(fmt(r.target, r), FS.body) + 0.2]), ...heads.map(h => textW(h, FS.note) + 0.15)), x0 = M + lw, x1 = W - M - cw * heads.length - 0.35, y0 = o.y0 ?? topY(2.95);
+    const pitch = o.pitch ?? Math.min(grow(0.72), (BOTTOM - y0) / rows.length), bh = Math.min(0.44, pitch * 0.66), rowY = i => y0 + i * pitch;
     heads.forEach((h, k) => T(s, h, { x: x1 + 0.35 + k * cw, y: y0 - 0.34, w: cw, h: 0.26, fontSize: FS.note, color: C.gray, align: "right", valign: "bottom", wrap: false }));
     rows.forEach((r, i) => {
       const y = rowY(i), max = Math.max(r.value, r.target, ...(r.bands || [])) * 1.1, k = (x1 - x0) / max, st = !!r.strong, pb = !!r.problem;
@@ -4173,7 +4137,7 @@ function createDeck(pres, opts = {}) {
     });
     items.push({ kind: "total", label: o.end.label, value: run, end: true, focusValue: o.end.focusValue });
     if (o.start.focusValue) items[0].focusValue = true;
-    const n = items.length, x0 = o.x0 ?? M + 0.1, x1 = o.x1 ?? W - M - 0.1, top = o.top ?? 2.85, base = o.base ?? BOTTOM - 0.45, min = o.min ?? 0;
+    const n = items.length, x0 = o.x0 ?? M + 0.1, x1 = o.x1 ?? W - M - 0.1, top = o.top ?? topY(2.85), base = o.base ?? BOTTOM - 0.45, min = o.min ?? 0;
     const hiV = Math.max(...items.map(it => (it.kind === "total" ? it.value : Math.max(it.from, it.to)))), max = o.max ?? min + (hiV - min) * 1.06;
     const yOf = v => base - (v - min) / (max - min) * (base - top), slot = (x1 - x0) / n, bw = Math.min(0.9, slot * 0.62), bx = i => x0 + i * slot + (slot - bw) / 2;
     // 棒と値の文字の範囲（主役の値の位置を決める）
@@ -4224,7 +4188,7 @@ function createDeck(pres, opts = {}) {
   //   強調: 棒の focus（濃紺）だけ。線は soft の色で、最後の値だけ太字
   //   戻り値: { cx(i), barTop(i), lineY(i) }
   const comboChart = (s, o) => {
-    const n = o.cats.length, lw = o.labelW ?? 1.5, x0 = o.x0 ?? M + lw, x1 = o.x1 ?? W - M, top = o.top ?? 2.75, base = o.base ?? BOTTOM - 0.4, lh = o.lineH ?? 1.0;
+    const n = o.cats.length, lw = o.labelW ?? 1.5, x0 = o.x0 ?? M + lw, x1 = o.x1 ?? W - M, top = o.top ?? topY(2.75), base = o.base ?? BOTTOM - 0.4, lh = o.lineH ?? grow(1.0);
     const slot = (x1 - x0) / n, cx = i => x0 + slot * (i + 0.5), bw = Math.min(0.7, slot * 0.56);
     const L = o.line, lmin = L.min ?? Math.min(...L.values), lmax = L.max ?? Math.max(...L.values), lTop = top + 0.32, lBot = top + lh;
     const lineY = i => lBot - (L.values[i] - lmin) / (lmax - lmin || 1) * (lBot - lTop), lf = L.fmt || (v => fmtNum(v));
@@ -4254,7 +4218,7 @@ function createDeck(pres, opts = {}) {
   //     ほかの行の名前は、主役の値の高さの分だけ上下へよける。呼ぶ側で値を空にして focusValue を手で置かない
   //   戻り値: { yOf(v), xa, xb }
   const slopeChart = (s, o) => {
-    const rows = o.rows, fmt = o.fmt || (v => fmtNum(v)), xa = o.xa ?? M + 3.9, xb = o.xb ?? W - M - 3.9, top = o.top ?? 3.05, bottom = o.bottom ?? BOTTOM - 0.3;
+    const rows = o.rows, fmt = o.fmt || (v => fmtNum(v)), xa = o.xa ?? M + 3.9, xb = o.xb ?? W - M - 3.9, top = o.top ?? topY(3.05), bottom = o.bottom ?? BOTTOM - 0.3;
     const vals = rows.flatMap(r => [r.a, r.b]), min = o.min ?? Math.min(...vals), max = o.max ?? Math.max(...vals);
     const yOf = v => bottom - (v - min) / (max - min || 1) * (bottom - top);
     [[o.left, xa], [o.right, xb]].forEach(([t, x]) => T(s, t, { x: x - 1.2, y: top - 0.55, w: 2.4, h: 0.3, fontSize: FS.block, bold: true, color: C.ink, align: "center", valign: "bottom", wrap: false }));
@@ -4289,7 +4253,7 @@ function createDeck(pres, opts = {}) {
   //   戻り値: { px(v), py(v), pt(i) => [x, y] }
   const scatter = (s, o) => {
     chartPage();
-    const P = o.points, ar = o.area || { x: M + 0.95, y: 2.95, w: BW - 1.6, h: 3.3 }, xf = o.xFmt || (v => fmtNum(v)), yf = o.yFmt || (v => fmtNum(v));
+    const P = o.points, ar = o.area || { x: M + 0.95, y: topY(2.95), w: BW - 1.6, h: 3.3 + (BODY0 - BODY) }, xf = o.xFmt || (v => fmtNum(v)), yf = o.yFmt || (v => fmtNum(v));
     const xMin = o.xMin ?? 0, yMin = o.yMin ?? 0, xMax = o.xMax ?? chNice(Math.max(...P.map(p => p.x)) * 1.05), yMax = o.yMax ?? chNice(Math.max(...P.map(p => p.y)) * 1.05);
     const px = v => ar.x + (v - xMin) / (xMax - xMin) * ar.w, py = v => ar.y + ar.h - (v - yMin) / (yMax - yMin) * ar.h, bot = ar.y + ar.h;
     // 見る所の点（strong）があるときは、その点の名前と値のほかの文字を小さくする（2026-12-03）。見る所が無ければ本文の大きさ
@@ -4348,7 +4312,7 @@ function createDeck(pres, opts = {}) {
   const heatmap = (s, o) => {
     const nr = o.rows.length, nc = o.cols.length, g = 0.04, fmt = o.fmt || (v => fmtNum(v));
     const lw = o.labelW ?? Math.max(1.2, ...o.rows.map(t => textW(t, FS.body) + 0.3)), tw = o.total ? Math.max(1.1, textW(o.total.head, FS.note) - 0.1) : 0;
-    const x0 = (o.x0 ?? M) + lw, x1 = W - M - tw - (o.total ? 0.15 : 0), y0 = o.y0 ?? 2.95, ch = o.cellH ?? Math.min(0.52, (BOTTOM - y0) / nr), cw = (x1 - x0) / nc;
+    const x0 = (o.x0 ?? M) + lw, x1 = W - M - tw - (o.total ? 0.15 : 0), y0 = o.y0 ?? topY(2.95), ch = o.cellH ?? Math.min(grow(0.52), (BOTTOM - y0) / nr), cw = (x1 - x0) / nc;
     const all = o.values.flat(), min = o.min ?? Math.min(...all), max = o.max ?? Math.max(...all);
     const rgb = h => [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)), lo = rgb(C.tint), hi = rgb(C.emph);
     const colOf = v => { const t = Math.max(0, Math.min(1, (v - min) / (max - min || 1))); return lo.map((c, k) => Math.round(c + (hi[k] - c) * t).toString(16).padStart(2, "0")).join("").toUpperCase(); };
@@ -4382,7 +4346,7 @@ function createDeck(pres, opts = {}) {
   //   戻り値: { pt(i, v) => [x, y] }
   const radarChart = (s, o) => {
     ROUND.add(page); // 丸い図は、幅は求めず高さを見る
-    const n = o.axes.length, r = o.r ?? 1.75, cx = o.cx ?? W / 2, cy = o.cy ?? 4.5, max = o.max ?? Math.max(...o.series.flatMap(x => x.values)), fmt = o.fmt || (v => String(v));
+    const n = o.axes.length, r = o.r ?? 1.75 + (o.cy === undefined ? (BODY0 - BODY) / 2 : 0), cx = o.cx ?? W / 2, cy = o.cy ?? midY0(4.5), max = o.max ?? Math.max(...o.series.flatMap(x => x.values)), fmt = o.fmt || (v => String(v));
     if (n < 5) warn(`レーダーの観点が${n}つ。4つ以下なら対の棒（colBars）にする`);
     const ang = i => -Math.PI / 2 + i * 2 * Math.PI / n, pt = (i, v) => [cx + Math.cos(ang(i)) * r * v / max, cy + Math.sin(ang(i)) * r * v / max];
     chPath(s, o.axes.map((_, i) => pt(i, max)), { close: true, line: chLine(C.line, 1) });
@@ -4415,7 +4379,7 @@ function createDeck(pres, opts = {}) {
   //   強調: リードが名指しした行だけ strong（両側の棒を濃紺、値を太字）
   //   戻り値: { rowY(i), bh, k, mw（項目名の欄の幅）, cx }
   const butterfly = (s, o) => {
-    const rows = o.rows, cx = o.cx ?? W / 2, y0 = o.y0 ?? 2.85, fmt = o.fmt || (v => fmtNum(v));
+    const rows = o.rows, cx = o.cx ?? W / 2, y0 = o.y0 ?? topY(2.85), fmt = o.fmt || (v => fmtNum(v));
     const mw = o.midW ?? Math.max(1.1, ...rows.map(r => textW(r.label, FS.body) + 0.24)), vw = Math.max(0.85, ...rows.flatMap(r => [textW(fmt(r.left), FS.block) + 0.1, textW(fmt(r.right), FS.block) + 0.1]));
     const pitch = o.pitch ?? (BOTTOM - y0) / rows.length, bh = Math.min(0.4, pitch * 0.72), rowY = i => y0 + i * pitch + (pitch - bh) / 2;
     const max = o.max ?? Math.max(...rows.flatMap(r => [r.left, r.right])), span = cx - mw / 2 - (M + vw + 0.05), k = span / max;
@@ -4435,7 +4399,7 @@ function createDeck(pres, opts = {}) {
   // 市場の絞り込み（TAM・SAM・SOM、図形）：市場をどこまで絞り、狙う金額はいくらかを1つの図で。左に下端で接する入れ子の円、右に同じ高さの行を3段
   //   円の大きさは金額に比例させない（桁が違いすぎて比例では読めないため。金額は行の数字で読ませる）。1金額ごとに対象と算定の根拠を対で書く。仮値は金額の文字に（仮）を付ける
   //   o.items: [{ name（"TAM" など）, what（何の市場かの一言。円の中に出す。その円に入る字数を超えると警告。無いと警告）, scope（対象）, basis（算定の根拠）, value（金額の文字。例 "約11億ドル"）, sub?（金額の下の小さな文字。例 "2024年・年+18.6%"）, strong? }] の3件（外側から順。3件以外は throw）
-  //   o.y0（既定 Y.body＋0.05。figHead を置くなら 2.55）, o.bottom（既定 BOTTOM）, o.circleW（円の列の幅＝円の直径。既定は本文の高さ）, o.colW（[区分と金額, 対象, 算定の根拠] の幅。既定は帯の幅から）
+  //   o.y0（既定 Y.body＋0.05。figHead を置くなら 2.55）, o.bottom（既定 BOTTOM）, o.circleW（円の列の幅＝円の直径。既定は本文の高さ。リードなしでは 4.35 ほどまで）, o.colW（[区分と金額, 対象, 算定の根拠] の幅。既定は帯の幅から）
   //   強調: strong は1件だけ（帯を TINT_STRONG＋強調の色の 2pt の枠にし、金額を主役の値 36pt・強調の色で部品が描く。呼ぶ側で金額を空にして focusValue を手で置かない）
   //     金額を空（空白だけ）にした古い呼び方は、今まで通り 22pt で描く（呼ぶ側が focusValue を置く）
   //   戻り値: { row(i) => { x, y, w, h }, circle(i) => { cx, cy, r } }
@@ -4449,8 +4413,9 @@ function createDeck(pres, opts = {}) {
     const y0 = o.y0 ?? Y.body + 0.05, bottom = o.bottom ?? BOTTOM, areaH = bottom - y0;
     if (y0 < BODY - 0.005 || bottom > BOTTOM + 0.005) warn(`市場の絞り込み：図（${y0.toFixed(2)}〜${bottom.toFixed(2)}）が本文の領域 ${BODY}〜${BOTTOM} を超える`);
     // 円：3つとも下端で接する。半径の比は金額と無関係の固定値（区分名を置く余白が各円の上に残る比）
-    const cw = o.circleW ?? areaH, D = Math.min(cw, areaH), cx = M + cw / 2;
-    const circles = [1, 0.69, 0.38].map(k => { const r = D / 2 * k; return { cx, cy: bottom - r, r }; });
+    const cw = o.circleW ?? (LEAD_ON ? areaH : Math.min(areaH, BOTTOM - BODY0 - 0.05)), D = Math.min(cw, areaH), cx = M + cw / 2;
+    const cb = LEAD_ON ? bottom : bottom - (areaH - D) / 2; // リードなし：円は、行の列の幅を残す大きさに留めて、上下の中央に置く（行は本文の高さいっぱい）
+    const circles = [1, 0.69, 0.38].map(k => { const r = D / 2 * k; return { cx, cy: cb - r, r }; });
     // 行：compareTable と同じ薄い塗りの帯（行の間は白い溝、罫線なし）。列見出しは最初の行の上に1回だけ
     const headH = 0.3, rg = 0.07, padL = 0.18, padR = 0.14, cg = 0.18, rowX = M + cw + 0.3, rowW = W - M - rowX, rowTop = y0 + headH;
     const rowH = (bottom - rowTop - 2 * rg) / 3, rowY = i => rowTop + i * (rowH + rg);
@@ -4638,10 +4603,13 @@ function createDeck(pres, opts = {}) {
     const CW = Math.min(2.9, (BW - 0.1) / n - 0.08), X0 = M + CW / 2 + 0.05, STEP = (W - 2 * M - CW - 0.1) / (n - 1), X = i => X0 + i * STEP;
     // 条件を絞った道（段階ごとに2つまで）は、駅と主役の値を大きく組む。3つ以上ある古い資料は、詰めた組み方のまま描く
     const maxK = Math.max(0, ...st.map(x => (x.kpis || []).length)), lean = maxK <= 2, allK = st.reduce((a, x) => a + (x.kpis || []).length, 0);
-    const WY = y0, NY = y0 + (lean ? 0.91 : 0.82), R = lean ? 0.5 : 0.42, NAME_Y = y0 + (lean ? 1.55 : 1.36), K0 = y0 + (lean ? 2.08 : 1.88), KP = 0.47, BH = lean ? 0.42 : 0.36;
+    const keyed = it => it.some((v, j) => j >= 2 && v && typeof v === "object" && v.key), kh0 = lean ? 1.2 : 1.0;
+    const tall = (lean ? 2.08 : 1.88) + Math.max(0.47, ...st.map(x => (x.kpis || []).reduce((a, it) => a + (keyed(it) ? kh0 : 0.47), 0))) + 0.18 + (lean ? 0.42 : 0.36);
+    const k = LEAD_ON || o.y0 !== undefined ? 1 : Math.max(1, Math.min(1.4, (BOTTOM - y0) / tall)), kr = Math.min(1.3, k); // リードなし：広い本文に合わせて、駅・間隔・条件の箱を縦に広げる
+    const WY = y0, NY = y0 + (lean ? 0.91 : 0.82) * k, R = (lean ? 0.5 : 0.42) * kr, NAME_Y = y0 + (lean ? 1.55 : 1.36) * k, K0 = y0 + (lean ? 2.08 : 1.88) * k, KP = 0.47 * k, BH = (lean ? 0.42 : 0.36) * kr;
     // 主役の条件（{ key: true }）は、値を大きく書き、何の値かをその下に置く。行が高くなる
-    const KH = lean ? 1.2 : 1.0, optOf = it => it.find((v, j) => j >= 2 && v && typeof v === "object") || {};
-    const BY = K0 + Math.max(KP, ...st.map(x => (x.kpis || []).reduce((a, it) => a + (optOf(it).key ? KH : KP), 0))) + 0.18;
+    const KH = kh0 * k, optOf = it => it.find((v, j) => j >= 2 && v && typeof v === "object") || {};
+    const BY = K0 + Math.max(KP, ...st.map(x => (x.kpis || []).reduce((a, it) => a + (optOf(it).key ? KH : KP), 0))) + 0.18 * k;
     if (st.flatMap(x => x.kpis || []).filter(it => optOf(it).key).length > 2) warn("段階の道：主役の条件（key）は2つまで。持ち帰る値に絞る");
     if (maxK > 2 || allK > 3) warn(`段階の道：条件の値が多い（全体で${allK}つ、段階で最大${maxK}つ）。重要な点に絞る：段階ごとに2つまで、全体で3つまで。持ち帰る段階だけに置き、残りの段階は名前と時期にする`);
     const has = nm => !!findIcon(nm);
@@ -4651,7 +4619,7 @@ function createDeck(pres, opts = {}) {
       if (x.when && textW(x.when, FS.body) > CW) warn(`段階の道：時期の文字が段階の幅に入らない（${x.when}。全角${Math.floor(CW * 72 / FS.body)}字まで）`);
       if (x.when) T(s, x.when, { x: cx - CW / 2, y: WY - 0.04, w: CW, h: 0.34, fontSize: FS.body, bold: true, color: on ? C.emph : C.soft, align: "center", valign: "middle", wrap: false });
       s.addShape(SH.OVAL, { x: cx - R, y: NY - R, w: 2 * R, h: 2 * R, fill: { color: on ? C.emph : C.white }, line: on ? { type: "none" } : { color: C.line, width: 2.25 } });
-      if (x.icon) icon(s, x.icon, cx, NY, lean ? 0.56 : 0.46, on ? "w" : undefined);
+      if (x.icon) icon(s, x.icon, cx, NY, (lean ? 0.56 : 0.46) * kr, on ? "w" : undefined);
       else T(s, String(i + 1), { x: cx - R, y: NY - R, w: 2 * R, h: 2 * R, fontFace: FNUM, fontSize: 18, bold: true, color: on ? C.white : C.gray, align: "center", valign: "middle" });
       if (textW(x.name, FS.block) > CW - 0.04) warn(`段階の道：段階の名前が長い（${x.name}。${FS.block}pt で全角${Math.floor((CW - 0.04) * 72 / FS.block)}字まで）`);
       T(s, x.name, { x: cx - CW / 2, y: NAME_Y, w: CW, h: 0.34, fontSize: FS.block, bold: true, color: on ? C.emph : C.ink, align: "center", valign: "middle", wrap: false });
@@ -4664,7 +4632,7 @@ function createDeck(pres, opts = {}) {
           if (fs < BIG_PT) warn(`段階の道：主役の条件の値「${big}」が箱の幅に入らない。短くする`);
           if (small && textW(small, FS.body) > bw) warn(`段階の道：主役の条件の説明「${small}」が箱の幅に入らない。言葉を縮める`);
           rect(s, cx - CW / 2 + 0.08, y, CW - 0.16, KH - 0.07, TINT);
-          const pad = lean ? 0.1 : 0;
+          const pad = (lean ? 0.1 : 0) + (KH - kh0) / 2;
           T(s, big, { x: cx - CW / 2 + 0.12, y: y + 0.02 + pad, w: bw, h: 0.56, fontSize: Math.max(BIG_PT, fs), bold: true, color: C.emph, align: "center", valign: "middle", wrap: false });
           if (small) T(s, small, { x: cx - CW / 2 + 0.12, y: y + 0.57 + pad, w: bw, h: 0.32, fontSize: FS.body, color: C.soft, align: "center", valign: "middle", wrap: false });
           return;
@@ -4683,7 +4651,7 @@ function createDeck(pres, opts = {}) {
       T(s, b.label, { x, y: BY, w, h: BH, fontSize: FS.body, bold: true, color: on ? C.white : C.ink, align: "center", valign: "middle", wrap: false });
       if (textW(b.label, FS.body) > w - 0.2) warn(`段階の道：下の帯の文字が帯の幅に入らない（${b.label}）`);
     });
-    const bottom = (o.bands || []).length ? BY + BH : BY - 0.18;
+    const bottom = (o.bands || []).length ? BY + BH : BY - 0.18 * k;
     if (bottom > BOTTOM + 0.05) warn(`段階の道の下端 ${bottom.toFixed(2)} が本文の下端を超える（条件を減らす）`);
     // col(i)：段階の列。下の帯がほかの段階にまたがるときは、帯の手前まで（濃く残す所が、帯を途中で切らない）
     //   帯の段階をすべて含む残す所は、echo が spanBands を見て帯まで広げる
@@ -4727,13 +4695,26 @@ function createDeck(pres, opts = {}) {
     if (!PURPOSE || !Array.isArray(QUESTIONS) || !QUESTIONS.length) deckWarn(`[deck-parts] 資料の目的（createDeck の purpose：読み手が読後にできること）か、読み手の問い（questions：問いの配列）を決めていない。両方を書き、各ページの base に、そのページが答える問い（answers）を書く`);
     // グラフのページ：見る所の値（FOCUS_FS・強調の色）が1つだけあるか
     // 強調を描かないと宣言したページ（focus: { none }）に、強調の色の大きな値があれば知らせる
-    NOEMPH.forEach(pg => { if (BIGF[pg]) deckWarn(`[deck-parts] P.${pg} 強調を描かないと宣言した（focus: { none }）のに、強調の色の大きな値が ${BIGF[pg]} つある。同格の一覧なら強調を外す。1つを持ち帰らせるなら、focus にその要素を書き、リードで名指しする`); });
+    NOEMPH.forEach(pg => { if (BIGF[pg]) deckWarn(`[deck-parts] P.${pg} 強調を描かないと宣言した（focus: { none }）のに、強調の色の大きな値が ${BIGF[pg]} つある。同格の一覧なら強調を外す。1つを持ち帰らせるなら、focus にその要素を書き、${SAY}で名指しする`); });
     FOCUS.forEach(f => { if (!CHARTP[f.page] || f.focus === false || NOEMPH.has(f.page)) return; const n = BIGF[f.page] || 0; if (!n) deckWarn(`[deck-parts] P.${f.page} グラフの見る所の値が無い。見る所の値を ${FOCUS_FS}pt・強調の色で、見る所の隣に書く（focusValue か、部品の focusValue の口）`); else if (n > 1) deckWarn(`[deck-parts] P.${f.page} 見る所の大きな値が ${n} つある。強調の色の大きな値は1つにする`); });
     // リードの数字は、同じページの図で確かめられるようにする。10 までの数え方（「2つ」「5年で」「3社」）は除き、「4割」は 40 でもよい。図の文字が無いページは見ない
-    LEADS.forEach(l => {
-      if (ACTION || !l.title || !l.lead || /付録|参考|一覧|目次|アジェンダ/.test(l.title)) return;
+    // リードなしの資料では見ない：題の言葉を受けるリードが無いので、題と同じ語を図の中で繰り返させてしまう（2026-12-17）
+    if (LEAD_ON) LEADS.forEach(l => {
+      if (ACTION || !l.title || !l.lead || APPENDIX.test(l.title)) return;
       const miss = titleMiss(l.title, [l.lead, l.base || "", ...l.heads, ...l.cards, ...l.fig].join("\n"));
       if (miss.length) deckWarn(`[deck-parts] P.${l.page} 題（${l.title}）の「${miss.join("」「")}」が、図の見出し・札の見出し・リード・図の文字のどこにも無い。題は、このページの図とリードが扱う中身の名前にする（章の項目名を題に使うのは、中身が章の全体と合うときだけ）。同じ中身なら、図の見出しかリードと言葉をそろえる`);
+    });
+    // リードなしの資料：主張を言うページに要点（point）があり、その言葉が図の中に大きく書かれているか。付録・参考・一覧と、どれも強調しないページ（focus: { none }）は、無くてもよい
+    if (!LEAD_ON) LEADS.forEach(l => {
+      const flat = v => String(v).normalize("NFKC").replace(/\s/g, "");
+      if (!l.point) {
+        if (l.claim && !l.given && !ACTION && !NOEMPH.has(l.page) && !APPENDIX.test(String(l.title || ""))) deckWarn(`[deck-parts] P.${l.page} 要点（base の o.point）が無い。リードなしの資料では、そのページで持ち帰る1つを短く point に書き、同じ言葉を keyPoint で図の中に大きく置く（どれも強調しない一覧なら focus: { none: "同格の一覧（理由）" }）`);
+        return;
+      }
+      const want = flat(l.point).replace(/。$/, "");
+      if (l.pts.some(v => flat(v).includes(want))) return;
+      const small = l.fig.some(v => flat(v).includes(want));
+      deckWarn(`[deck-parts] P.${l.page} 要点がメインエリアに大きく書かれていない（「${l.point.replace(/\n/g, "").slice(0, 18)}${em(l.point) > 18 ? "…" : ""}」${small ? `は図の中にあるが、${POINT_PT}pt 未満` : `が、図の文字に無い`}）。point と同じ言葉を、図の空いた所か対象のすぐ隣に keyPoint で置く（${POINT_PT}pt 以上。既定 28pt）`);
     });
     LEADS.forEach(l => {
       if (!l.lead || !l.fig.length) return;
@@ -4795,7 +4776,7 @@ function createDeck(pres, opts = {}) {
     if (Array.isArray(QUESTIONS) && QUESTIONS.length) {
       const QS = QUESTIONS.map(q => String(q).trim());
       if (opts.soWhat !== false) {
-        const claims = LEADS.filter(l => l.lead && l.claim && !/付録|参考/.test(String(l.title || "")));
+        const claims = LEADS.filter(l => (l.lead || l.point) && l.claim && !/付録|参考/.test(String(l.title || "")));
         const noAns = claims.filter(l => !l.answers.length).map(l => l.page);
         if (noAns.length) deckWarn(`[deck-parts] そのページが答える読み手の問い（base の o.answers）が無いページ：${noAns.map(p => `P.${p}`).join("、")}。createDeck の questions の中の問いを、そのまま書く。どの問いにも答えないページは、資料から外すか、問いを足す`);
       }
@@ -4806,8 +4787,8 @@ function createDeck(pres, opts = {}) {
     }
     // 分担はスイムレーン（2026-12-09）：題かリードが分担・役割・担当・受け渡しを言うのに、swimlane も raciTable も使っていない
     LEADS.forEach(l => {
-      const m = `${l.title || ""}\n${l.lead}`.match(SHARE_WORDS), used = PARTS_ON[l.page] || new Set();
-      if (m && !used.has("swimlane") && !used.has("raciTable")) deckWarn(`[deck-parts] P.${l.page} 題かリードが「${m[0]}」を言うのに、swimlane も raciTable も使っていない。誰が何をし、どこで受け渡すかは、swimlane（受け渡しの流れ）か raciTable（作業ごとの実行・決定）で描く。箱を並べて分担を書かない`);
+      const m = `${l.title || ""}\n${l.lead || l.point}`.match(SHARE_WORDS), used = PARTS_ON[l.page] || new Set();
+      if (m && !used.has("swimlane") && !used.has("raciTable")) deckWarn(`[deck-parts] P.${l.page} 題か${LEAD_ON ? "リード" : "要点"}が「${m[0]}」を言うのに、swimlane も raciTable も使っていない。誰が何をし、どこで受け渡すかは、swimlane（受け渡しの流れ）か raciTable（作業ごとの実行・決定）で描く。箱を並べて分担を書かない`);
     });
     // カードの横並び（2026-12-09）：資料の作り手が直接描いた矩形（rect・s.addShape・塗りのある文字の箱）だけを見る。部品の中の矩形は、部品が知らせる
     Object.keys(SHAPES).forEach(pg => {
@@ -4834,8 +4815,13 @@ function createDeck(pres, opts = {}) {
       deckWarn(`[deck-parts] 線の絵（アイコン）の色が、資料の色の組と合っていない（アイコン: ${ICON_TINT ? ICON_TINT.ink + "・" + ICON_TINT.emph : "塗っていない"}、資料: ${C.ink}・${C.emph}）。作業フォルダで塗り直す: python3 <skills>/pptx-deck-design/scripts/tint_icons.py icons --ink ${C.ink} --emph ${C.emph} --accent ${C.accent}`);
     // 見る所の一覧：点検で、画像を見て最初に目が行った所と引き比べる（review-checklist）
     if (opts.focusList !== false) fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".focus.md", "# 見る所の一覧\n\n画像だけを見て「最初に目が行く所」を答え、下の宣言と合うかを確かめる。合わないページは、強調を直す。\n\n| ページ | タイトル | 見る所（宣言） |\n|---|---|---|\n" + FOCUS.filter(f => f.title).map(f => `| ${f.page} | ${f.title} | ${f.focus === false ? "（列挙。見る所なし）" : f.focus && typeof f.focus === "object" && "none" in f.focus ? `（強調なし）${String(f.focus.none || "").replace(/\|/g, "｜")}` : f.focus ?? "（宣言なし）"} |`).join("\n") + "\n");
+    // 題と要点の一覧（リードなしの資料）：リードの列を要点にし、だから何・論点・疑問の列は出さない
+    if (opts.leadList !== false && !LEAD_ON) {
+      const cell = v => String(v || "—").replace(/\n/g, "").replace(/\|/g, "｜");
+      fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".leads.md", "# 題と要点の一覧\n\nリード文なしの資料（lead: false）。要点は、図の中に大きく書いた言葉（base の point）。\n\n" + (PURPOSE || QUESTIONS ? `資料の目的（読み手が読後にできること）：${cell(PURPOSE)}\n\n読み手の問い：${[].concat(QUESTIONS || []).map(cell).join("／") || "—"}\n\n「答える問い」の列を上から読み、問いの順に答えが並ぶか、答えの無い問いが無いかを確かめる。\n\n` : "") + "ページごとに、題・図の見出し・要点を横に比べる。題は、そのページの図が扱う中身の名前か。要点は、図を見れば分かることの言い直しでなく、判断・次の行動・条件などを言っているか。\n\n" + (NAV ? `章の項目名：${NAV.map(n => cell(n.name)).join("／")}\n\n` : "") + "要点だけを上から順に読み、話が通るかを確かめる。画像で、要点が指す対象のすぐ隣にあるかを確かめる。\n\n| ページ | タイトル | 図の見出し／札の見出し | 要点 | 答える問い |\n|---|---|---|---|---|\n" + LEADS.filter(l => l.title || l.point).map(l => `| ${l.page} | ${cell(l.title)} | ${cell([...new Set(l.heads), ...l.cards.map(c => `札：${c}`)].join(" ／ "))} | ${cell(l.point)} | ${cell(l.answers.join(" ／ "))} |`).join("\n") + "\n");
+    }
     // 題とリードの一覧：題の言葉と、リードだけを通して読んだ話の通りを確かめる（review-checklist）
-    if (opts.leadList !== false) { const cell = v => String(v || "—").replace(/\n/g, "").replace(/\|/g, "｜"); fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".leads.md", "# 題とリードの一覧\n\n" + (PURPOSE || QUESTIONS ? `資料の目的（読み手が読後にできること）：${cell(PURPOSE)}\n\n読み手の問い：${[].concat(QUESTIONS || []).map(cell).join("／") || "—"}\n\n「答える問い」の列を上から読み、問いの順に答えが並ぶか、答えの無い問いが無いかを確かめる。\n\n` : "") + "ページごとに、題・図の見出し（前面の札の見出し）・リードを横に比べる。題は、そのページの図とリードが扱う中身の名前か（「何の？」の答えが、図の見出しかリードにあるか）。結論がまだ出ていないページに、結論を先取りする題が付いていないか。\n\n章の項目名と題は、日本の会議で普通に言う言葉か、読んで何のことか分かるか（何の？どれ？）を確かめる。\n\n" + (NAV ? `章の項目名：${NAV.map(n => cell(n.name)).join("／")}\n\n` : "") + "「だから何」の列だけを上から順に読み、種類どおりの中身か（事実の言い直しでないか）、根拠が同じページにあるかを確かめる。論点は、「論点の答え」の場所で本当に答えているかを開いて確かめる。\n\n資料全体を通して3つを問う。①提案は、最初に示した目標との差を埋めるか（埋めないなら、いくら足りないかを言ったか）。②判断の基準に届かない時、どうするかを言ったか。③承認を頼む費用は、基準ぎりぎりの結果でも見合うか（数字を突き合わせる）。\n\nリードだけを上から順に読み、話が通るかを確かめる。2文目があるページは、足したのが判断か次の行動の1つだけで、蛇足でないかを確かめる。疑問の欄は、聴講者として「何を？どれ？どうする？どれくらい？」と問い、答えがリードか同じページの図にあるかを確かめる。無ければリードを直す。\n\n| ページ | タイトル | 図の見出し／札の見出し | リード | だから何 | 論点の答え | 答える問い | 聴講者が持ちうる疑問 |\n|---|---|---|---|---|---|---|---|\n" + LEADS.filter(l => l.title || l.lead).map(l => `| ${l.page} | ${cell(l.title)} | ${cell([...new Set(l.heads), ...l.cards.map(c => `札：${c}`)].join(" ／ "))} | ${cell(l.lead)} | ${l.lead ? (soList(l.so).length ? cell(soList(l.so).map(x => x.type ? `${x.type}：${x.text}` : x.text).join(" ／ ")) : l.claim ? "（未記入）" : "—") : "—"} | ${cell(l.answer)} | ${cell(l.answers.join(" ／ "))} | ${l.lead ? l.ask ? cell(l.ask) : "（未記入）" : "—"} |`).join("\n") + "\n"); }
+    if (opts.leadList !== false && LEAD_ON) { const cell = v => String(v || "—").replace(/\n/g, "").replace(/\|/g, "｜"); fs.writeFileSync(String(outPath).replace(/\.pptx$/i, "") + ".leads.md", "# 題とリードの一覧\n\n" + (PURPOSE || QUESTIONS ? `資料の目的（読み手が読後にできること）：${cell(PURPOSE)}\n\n読み手の問い：${[].concat(QUESTIONS || []).map(cell).join("／") || "—"}\n\n「答える問い」の列を上から読み、問いの順に答えが並ぶか、答えの無い問いが無いかを確かめる。\n\n` : "") + "ページごとに、題・図の見出し（前面の札の見出し）・リードを横に比べる。題は、そのページの図とリードが扱う中身の名前か（「何の？」の答えが、図の見出しかリードにあるか）。結論がまだ出ていないページに、結論を先取りする題が付いていないか。\n\n章の項目名と題は、日本の会議で普通に言う言葉か、読んで何のことか分かるか（何の？どれ？）を確かめる。\n\n" + (NAV ? `章の項目名：${NAV.map(n => cell(n.name)).join("／")}\n\n` : "") + "「だから何」の列だけを上から順に読み、種類どおりの中身か（事実の言い直しでないか）、根拠が同じページにあるかを確かめる。論点は、「論点の答え」の場所で本当に答えているかを開いて確かめる。\n\n資料全体を通して3つを問う。①提案は、最初に示した目標との差を埋めるか（埋めないなら、いくら足りないかを言ったか）。②判断の基準に届かない時、どうするかを言ったか。③承認を頼む費用は、基準ぎりぎりの結果でも見合うか（数字を突き合わせる）。\n\nリードだけを上から順に読み、話が通るかを確かめる。2文目があるページは、足したのが判断か次の行動の1つだけで、蛇足でないかを確かめる。疑問の欄は、聴講者として「何を？どれ？どうする？どれくらい？」と問い、答えがリードか同じページの図にあるかを確かめる。無ければリードを直す。\n\n| ページ | タイトル | 図の見出し／札の見出し | リード | だから何 | 論点の答え | 答える問い | 聴講者が持ちうる疑問 |\n|---|---|---|---|---|---|---|---|\n" + LEADS.filter(l => l.title || l.lead).map(l => `| ${l.page} | ${cell(l.title)} | ${cell([...new Set(l.heads), ...l.cards.map(c => `札：${c}`)].join(" ／ "))} | ${cell(l.lead)} | ${l.lead ? (soList(l.so).length ? cell(soList(l.so).map(x => x.type ? `${x.type}：${x.text}` : x.text).join(" ／ ")) : l.claim ? "（未記入）" : "—") : "—"} | ${cell(l.answer)} | ${cell(l.answers.join(" ／ "))} | ${l.lead ? l.ask ? cell(l.ask) : "（未記入）" : "—"} |`).join("\n") + "\n"); }
     // 章ナビは、テーマに nav の設定があるときだけ描く
     if (NAV) {
       const baseT = TH.nav || {}, baseStyle = NAV_STYLE, layouts = {};
@@ -4864,6 +4850,11 @@ function createDeck(pres, opts = {}) {
       if (!target) { deckWarn(`[deck-parts] P.${p.slide} のグラフが見つからない（強調を入れられない）`); continue; }
       zip.file(`ppt/charts/${target}`, patchChartXml(await zip.file(`ppt/charts/${target}`).async("string"), p));
     }
+    // 白紙のページの種類を、スライドの名前に残す（画面には出ない。into_template.py が、図形に名前の無い表紙・章扉を見分ける）
+    for (let i = 0; i < SLIDES.length; i++) {
+      const n = `ppt/slides/slide${i + 1}.xml`;
+      if (SLIDES[i].blank && zip.file(n)) zip.file(n, (await zip.file(n).async("string")).replace(/<p:cSld(?: name="[^"]*")?>/, `<p:cSld name="dk:${SLIDES[i].type}:${i + 1}">`));
+    }
     await scrubDescr(zip);
     fs.writeFileSync(outPath, await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }));
     console.log(`[警告の合計] ${WARNS}件${WARNS ? "（0件になるまで直して書き出し直す。直せない警告は、理由を返事に書く）" : ""}`);
@@ -4874,13 +4865,13 @@ function createDeck(pres, opts = {}) {
   const API = {
     // トークン
     C, TINT, TINT_STRONG, BA_BG, CAT, CAT_ALT, FS, FS_DISPLAY, GAP, PAD, W, H, M, BW, BODY, BOTTOM, FH, Y, F,
-    FHEAD, FNUM, LEAD_FS, theme: TH, // テーマ（読み込んだ設定。colors・font・sizes・footer・cover・layout・icons）
+    FHEAD, FNUM, LEAD_FS, theme: TH, // テーマ（読み込んだ設定。lead（リード文のあり・なし）・colors・font・sizes・footer・cover・layout・icons）
     // 状態
     get page() { return page; }, PAGE, setChapter, mark, later, ref,
     // 文字・線
-    T, hline, segLine, rect, link, leadBreak, textW, lineCount, focusValue, FOCUS_FS, FOCUS_LW,
+    T, hline, segLine, rect, link, leadBreak, textW, lineCount, focusValue, keyPoint, FOCUS_FS, FOCUS_LW,
     // 骨格
-    base, cover, chapter, divider, agenda, agendaPage, source, bullets, points, summary, concept,
+    base, blank, cover, chapter, divider, agenda, agendaPage, source, bullets, points, summary, concept,
     // 表・比較
     blockTable, compareTable, raciTable: formGuard("raciTable", raciTable), metricBars, roadmap: formGuard("roadmap", roadmap), harvey, evalMark, journeyMap,
     // 因果
@@ -4907,7 +4898,7 @@ function createDeck(pres, opts = {}) {
   };
   // 部品の呼び出し中（PART）を記録する（2026-12-09）。部品の中で描いた矩形は、カードの横並びに数えない。使った部品はページごとに控える（分担の点検）
   //   包まないもの：資料の作り手が直接描く道具（文字・線・矩形・小さな印）、ページを作る base、重ね技の器（echo・series・overlay。中の図は作り手が描く）、書き出し
-  const NOT_PART = new Set(["T", "hline", "segLine", "rect", "link", "leadBreak", "textW", "lineCount", "focusValue", "base", "setChapter", "mark", "later", "ref",
+  const NOT_PART = new Set(["T", "hline", "segLine", "rect", "link", "leadBreak", "textW", "lineCount", "focusValue", "keyPoint", "base", "blank", "setChapter", "mark", "later", "ref",
     "echo", "series", "overlay", "arrowR", "PT", "numDot", "redDot", "person", "icon", "iconPath", "fmtNum", "source", "arrowSeg", "polyArrow", "finalize"]);
   Object.keys(API).forEach(k => {
     const dsc = Object.getOwnPropertyDescriptor(API, k);
@@ -4922,4 +4913,4 @@ function createDeck(pres, opts = {}) {
   return API;
 }
 
-module.exports = { createDeck, themeFrom, PALETTES, themeLayers, findThemeFiles, C, TINT, TINT_STRONG, BA_BG, CAT, CAT_ALT, FS, FS_DISPLAY, GAP, PAD, W, H, M, BW, BODY, BOTTOM, leadBreak, textW, lineCount };
+module.exports = { createDeck, themeFrom, PALETTES, themeLayers, findThemeFiles, C, TINT, TINT_STRONG, BA_BG, CAT, CAT_ALT, FS, FS_DISPLAY, GAP, PAD, W, H, M, BW, get BODY() { return BODY; }, BOTTOM, leadBreak, textW, lineCount };

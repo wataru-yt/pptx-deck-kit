@@ -314,7 +314,7 @@ def design(a, theme, got, miss, out_dir):
         theme["footer"] = ft
     else:
         theme.pop("footer", None)
-    theme["cover"] = {"style": "full"}  # ロゴは背景の画像に入るので置かない
+    theme.pop("cover", None)  # ロゴは背景の画像に入るので置かない
     got[:] = [g for g in got if not g.startswith(("ロゴ", "強調の色", "本文の書体", "見出しの書体", "フッターの文字", "著作権", "機密"))]
     miss[:] = [m for m in miss if not m.startswith(("ロゴ", "フッターの文字"))]
 
@@ -450,7 +450,7 @@ def main():
         rel = os.path.relpath(dst, out_dir)
         logo_path = rel if not rel.startswith("..") else dst
         theme["footer"] = {"logo": logo_path}
-        theme["cover"] = {"logo": logo_path, "logoPos": "top-left"}
+        theme["cover"] = {"logo": logo_path}
         got.append("ロゴ = %s（%s の「%s」、%s）→ %s" % (target, where, name or "名前なし", why, dst))
     else:
         miss.append("ロゴ（スライドマスターに画像が無い）")

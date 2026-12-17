@@ -854,7 +854,7 @@ def build_master(deck, picked, outdir, rel_from, render_script, drop=()):
                         put("num", big)
         for name, b in page["boxes"].items():
             if "color" in b and "x" in b and contrast_on(bgs[kind], b, b["color"]) < 1.8:
-                notes.append("  %sの %s の色（%s）は地に溶けるので使わない（部品が読める色を選ぶ）" % (KIND_JA[kind], name, b["color"]))
+                notes.append("  %sの %s の色（%s）は地に溶けるので使わない（資料を作るときに、地の上で読める色を選ぶ）" % (KIND_JA[kind], name, b["color"]))
                 del b["color"]
         if nums:
             n = nums[0]
