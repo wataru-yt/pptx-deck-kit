@@ -8,19 +8,19 @@
 //   const { createDeck } = require("./deck-parts");
 //   const pres = new pptxgen();
 //   const d = createDeck(pres, { nav: [{ name: "概要", ch: 1 }, { name: "反省", ch: 2 }] });
-//   const c = d.blank("cover"); // 表紙・章扉・区切りに部品は無い。何も書いていないページに、資料ごとに自由に描く
-//   d.T(c, "資料名", { objectName: "dk:cover:title", x: 0.8, y: 2.6, w: 11.7, h: 1.2, fontSize: 48, bold: true });
+//   const c = d.blank("cover"); // 表紙・章扉・区切りに部品は無い。題材の実物の画像・図を主役にして、資料ごとに描く（座標と大きさの例は置かない。見本の配置を写さない）
 //   d.setChapter(1);
 //   const s = d.base("テーマ", "事実の1文。だから何の判断。", { so: { 結論: "だから何の判断" }, focus: "見る所", ask: "聴講者の疑問 → 答えの場所" });
 //   d.compareTable(s, { cols: [...], rows: [...] });
 //   d.finalize("out.pptx");
 //
 // リード文（題の下の太字の結論文）のあり・なしを選べる。theme.json の lead か createDeck の lead（既定 true＝あり）。
-//   なし（lead: false）の資料は、本文の上端が題のすぐ下へ上がり、図がその分大きくなる。要点は base の point に書き、図の中か対象のすぐ隣に keyPoint で置く：
+//   なし（lead: false）の資料は、本文の上端が題のすぐ下へ上がり、図や実物の画像がその分大きくなる。画面には名前・値・短い札だけを置き、
+//   説明（なぜ・どう読むか・所感）は base の notes（スピーカーノート。発表で話すこと）に書く。要点の文（keyPoint）は、絵だけでは持ち帰る1つが
+//   伝わらないページにだけ1つ置く（必須ではない。置くときは同じ言葉を base の point に書く）：
 //   const d = createDeck(pres, { lead: false });
-//   const s = d.base("テーマ", null, { point: "先に任せるのは、予約の受付", focus: "受付の棒" });
-//   d.hBars(s, { rows: [...] });
-//   d.keyPoint(s, "先に任せるのは、\n予約の受付", { x: 8.2, y: 4.2, w: 4.4, h: 1.4 });
+//   const s = d.base("<見せている物の名前>", null, { focus: "<見る所>", notes: "<話すこと>" });
+//   s.addImage({ path: "<実物の画像>", x: d.M, y: d.BODY, w: d.BW, h: d.BOTTOM - d.BODY, sizing: { type: "contain", w: d.BW, h: d.BOTTOM - d.BODY } });
 //
 // 単位はインチ、文字は pt。座標の既定値は振り返り報告書の build.js の実測値。
 // 部品は「1ページ1メッセージ、強調は1か所、罫線を使わず塗りブロックと白い溝」を既定動作にしている。
@@ -384,8 +384,9 @@ const fitBox = (p, maxW, maxH) => { const sz = imageSize(p); if (!sz || !sz.w ||
 //   opts.theme    色の組。色のトークンを差し替える { ink（文字）, emph（強調の枠・線・データの印）, dark（区切りページの地）, soft, gray, pale, line, faint, tint, strong, accent（問題の赤）, bar }。'#' なしの6桁
 //   opts.title    pptx の文書名
 //   opts.titleStyle "action" で、題に結論の1文を書く形にする（リードは置かない。20pt・2行まで）。既定は項目名の題＋リード
-//   opts.lead     リード文（題の下の太字の結論文）のあり・なし。true＝あり（既定。送って読ませる報告書の形）、false＝なし（図を題のすぐ下まで広げ、要点は base の o.point と keyPoint で図の中に書く）。
-//                 theme.json の lead より優先する。なしの資料では、リードの点検（長さ・だから何・疑問の欄）をせず、要点が図の中に大きく書いてあるかを見る
+//   opts.lead     リード文（題の下の太字の結論文）のあり・なし。true＝あり（既定。送って読ませる報告書の形）、false＝なし（図を題のすぐ下まで広げる。画面は名前・値・短い札と実物で見せ、説明は base の o.notes に書く。
+//                 要点の文は、要るページにだけ base の o.point と keyPoint で図の中に書く）。
+//                 theme.json の lead より優先する。なしの資料では、リードの点検（長さ・だから何・疑問の欄）をせず、書いた要点が図の中に大きくあるかと、画面の文の量を見る
 //   opts.soWhat   false で、リードの「だから何」（base の o.so と o.answer。o.so は { 種類: "リードの中の言葉" }）の点検を外す。結論の無い見本集（部品の一覧）だけ。ふつうの資料では渡さない
 //   opts.wordy    リードの点検に足す言い回し [[正規表現, 直し方], ...]。false で言い回しの点検をしない
 //   opts.footerText フッターの左に出す文字（資料名など。footer が "page" のとき。細い線の下に置く）
@@ -728,6 +729,7 @@ function createDeck(pres, opts = {}) {
     if (n * lineH(fs, 1.2) > box.h + 0.05) warn(`要点（「${t.replace(/\n/g, "").slice(0, 14)}…」）が箱に入らない（${n}行で高さ ${(n * lineH(fs, 1.2)).toFixed(2)} > ${box.h.toFixed(2)}）。箱を広げるか、言葉を縮める`);
     checkWrap(t, fs, box.w);
     if (box.x < M - 0.05 || box.x + box.w > W - M + 0.05 || box.y < BODY - 0.1 || box.y + box.h > BOTTOM + 0.1) warn(`要点（「${t.replace(/\n/g, "").slice(0, 14)}…」）の箱が、本文の領域（x ${M}〜${(W - M).toFixed(2)}、y ${BODY}〜${BOTTOM}）からはみ出す`);
+    if (s._lead) s._lead.kp = true;
     const was = inPoint; inPoint = o.color === undefined;
     try { return T(s, t, { ...box, fontSize: fs, bold: true, color: o.color ?? C.ink, align: o.align ?? "left", valign: o.valign ?? "middle", lineSpacingMultiple: 1.2 }); } finally { inPoint = was; }
   };
@@ -875,8 +877,10 @@ function createDeck(pres, opts = {}) {
 
   // 標準ページ：タイトル・リード・フッター（2.1）。lead は結論（1ページ1メッセージ、2行・70字まで。リードなしの資料では null）。o.key＝ページの名前、o.nav:false で章ナビを外す
   //   o.focus＝見る所（持ち帰る1つ。「」の中の語はリードで名指しする）。同格の一覧でどれも強調しないなら { none: "同格の一覧（理由）" }
-  //   o.point＝要点（リードなしの資料だけ。lead は null にする）。そのページの重要なポイントを短く1つ（全角20字前後、40字まで）。部品は描かないので、
-  //     図の空いた所・対象のすぐ隣に、同じ言葉を d.keyPoint(s, "…", { x, y, w, h }) で置く。図の中に 20pt 以上で無ければ、書き出しのときに知らせる。リードありの資料では使わない（渡しても何もしない）
+  //   o.point＝要点（リードなしの資料だけ。lead は null にする。必須ではない。2026-12-20）。絵や実物だけでは持ち帰る1つが伝わらないページにだけ、短く1つ（全角20字前後、40字まで）。
+  //     部品は描かないので、図の空いた所・対象のすぐ隣に、同じ言葉を d.keyPoint(s, "…", { x, y, w, h }) で置く。書いたのに図の中に 20pt 以上で無ければ、書き出しのときに知らせる。
+  //     実物の画像・動画・図で言えるページには置かない（要点の文が半分を超えるページにあると知らせる）。リードありの資料では使わない（渡しても何もしない）
+  //   o.notes＝スピーカーノート（発表で話すこと）。なぜ・どう読むか・所感・補足の説明は、画面に書かずにここへ書く（2026-12-20）
   //   o.answers＝そのページが答える読み手の問い（createDeck の questions の文。文字列か配列）　o.evidence＝効果・違いを比べるページの、実例の出どころ（同じ入力に対する実際の出力）
   // リードの言い回しの点検：冗長な文を、短く言い切る文に直す
   //   熟語で縮められる言い回し（[見つける形, 直し方]）。opts.wordy で足す・替える。false で点検しない
@@ -1085,6 +1089,8 @@ function createDeck(pres, opts = {}) {
     return Object.assign(best, { total: best.length + more.length, rows });
   };
   const CARD_MSG = (n, total = n, rows = 1) => `カード（見出しと説明の箱）を${total > n ? `${total}枚（${n}枚×${rows}段）` : `${n}枚`}横に並べている。1つを言うならその1つを大きく、比べるなら表、順番なら流れで描く`;
+  // 文字の箱の中身を、改行を残して1つの文字列にする（画面の文の量の点検に使う。2026-12-20）
+  const rawText = t => (Array.isArray(t) ? t.map(r => String((r && r.text) ?? "") + (r && r.options && r.options.breakLine ? "\n" : "")).join("") : String(t ?? ""));
   const base = (title, lead, o = {}) => {
     // リードなしの資料：リードは描かない。要点（o.point）は、書き出しのときに図の文字と照らす
     const given = lead, point = LEAD_ON || o.point == null ? "" : String(o.point).trim();
@@ -1095,12 +1101,13 @@ function createDeck(pres, opts = {}) {
     if (o.section) warn(`題の上の章名（section: ${o.section}）は出さない。今どの話かは、題で分かる。base の section を消す`);
     const s = newSlide("content");
     track(s, o);
+    if (o.notes) s.addNotes(String(o.notes));
     FOCUS.push({ page, title, focus: o.focus });
     if (!LEAD_ON && given) warn(`リードなしの資料（lead: false）なのに、base にリードの文がある（「${String(given).replace(/\n/g, "").slice(0, 18)}…」）。描いていない。リードは null にし、要点を短くして base の point に書き換え、keyPoint で図の中に置く`);
     if (point && em(point.replace(/\s/g, "")) > 40) warn(`要点（point）が長い（全角${Math.ceil(em(point.replace(/\s/g, "")))}字。40字まで）：「${point.replace(/\n/g, "").slice(0, 18)}…」。言うことを1つに絞る`);
     const fig = [], big = [], own = [], pts = [];
     const entry = { page, title, lead: lead ? String(lead) : "", so: o.so || null, answer: o.answer ? String(o.answer) : "", claim: o.focus !== false, ask: [].concat(o.ask || []).join(" ／ "), fig, big, own, heads: [], cards: [], point, pts, given: !!given,
-      answers: [].concat(o.answers ?? []).map(q => String(q).trim()).filter(Boolean), evidence: o.evidence ? String(o.evidence) : "" };
+      answers: [].concat(o.answers ?? []).map(q => String(q).trim()).filter(Boolean), evidence: o.evidence ? String(o.evidence) : "", texts: [], kp: false, notes: !!o.notes };
     LEADS.push(entry);
     s._lead = entry;
     trackFig(s, page);
@@ -1111,7 +1118,7 @@ function createDeck(pres, opts = {}) {
       if (m && !entry.evidence) warn(`効果・違いの比較（「${m[0]}」）に、実例の出どころ（base の o.evidence）が無い。道具や手法の効果を言うページは、同じ入力に対する実際の出力を並べ、出どころを evidence に書く。想定の手順を並べない`);
     }
     // 題・リード・フッター・ナビを除いた、図の文字を控える
-    ["addText", "addTable", "addChart"].forEach(m => { const f = s[m].bind(s); s[m] = (...a) => { if (!inChrome && !inFooter) { fig.push(...figTexts(m, a)); big.push(...bigTexts(m, a)); if (point) pts.push(...bigTexts(m, a, POINT_PT).length ? [bigTexts(m, a, POINT_PT).join("")] : []); if (!inBox) own.push(...figTexts(m, a)); } return f(...a); }; });
+    ["addText", "addTable", "addChart"].forEach(m => { const f = s[m].bind(s); s[m] = (...a) => { if (m === "addText" && !inChrome && !inFooter && !inSource) entry.texts.push({ t: rawText(a[0]), part: PART, kp: inPoint }); if (!inChrome && !inFooter) { fig.push(...figTexts(m, a)); big.push(...bigTexts(m, a)); if (point) pts.push(...bigTexts(m, a, POINT_PT).length ? [bigTexts(m, a, POINT_PT).join("")] : []); if (!inBox) own.push(...figTexts(m, a)); } return f(...a); }; });
     const NONE = o.focus && typeof o.focus === "object" && !Array.isArray(o.focus) && "none" in o.focus;
     if (NONE && !String(o.focus.none || "").trim()) warn("強調を描かない宣言（focus: { none }）に、理由が無い。「同格の一覧（何が同格か）」のように、なぜどれも強調しないかを書く");
     if (NONE) NOEMPH.add(page);
@@ -1171,7 +1178,8 @@ function createDeck(pres, opts = {}) {
 
   // 白紙のページ：表紙（cover）・章扉（chapter）・区切り（divider）・自由に描く本文（content）。文字・線・ロゴ・題は書かない。戻り値の slide に、T・rect・addImage などで資料ごとに描く
   //   テーマにその種類の飾り（master の背景・画像・帯）があれば、それを敷く。無ければ白。フッターとページ番号は、テーマの決まりどおりに入る
-  //   o.key＝ページの名前、o.ch＝章の番号（今の章を切り替える。章扉と本文は、ページの名前 ch<番号> も付く）、o.nav＝章ナビとフッターの資料名を出すか（既定は、表紙と区切りだけ false）
+  //   o.key＝ページの名前、o.ch＝章の番号（今の章を切り替える。章扉と本文は、ページの名前 ch<番号> も付く）、o.nav＝章ナビとフッターの資料名を出すか（既定は、表紙と区切りだけ false）、o.notes＝スピーカーノート
+  //   表紙は、題材の実物の画像・図（画面・成果物・写真・地図・動画のコマ）を主役にして、資料ごとに凝って作る。同梱の見本の配置や大きさを写さない（2026-12-20）
   //   文字の置き場所は d.theme.master.cover.boxes（会社のテンプレートから読んだもの）、所属とロゴは d.theme.cover（affil・logo）で読める
   //   会社の型へ移す（scripts/into_template.py）ときは、文字に objectName を付けると型の欄に入る：dk:cover:title・kicker・sub・date・affil・logo、dk:chapter:num・title・sub、dk:divider:title・sub
   const blank = (type = "content", o = {}) => {
@@ -1182,9 +1190,13 @@ function createDeck(pres, opts = {}) {
     track(s, { key: o.key, nav: o.nav ?? !front }, type);
     SLIDES[page - 1].blank = true;
     if (type === "content") recordShapes(s, page); // カードの横並びの点検
+    if (o.notes) s.addNotes(String(o.notes));
+    // 表紙の題（大きな文字）を控える：見本の題と同じでないかを、書き出しのときに見る（2026-12-20）
+    if (type === "cover") { const pg = page, add = s.addText.bind(s); s.addText = (t, oo = {}) => { const fs0 = Array.isArray(t) ? Math.max(0, ...t.map(r => (r && r.options && r.options.fontSize) || oo.fontSize || 0)) : oo.fontSize || 0; if (fs0 >= 32 && !inFooter) COVER_TITLES.push({ page: pg, t: rawText(t) }); return add(t, oo); }; }
     footer(s, type);
     return s;
   };
+  const COVER_TITLES = [];
   // 表紙・章扉・区切りの部品は、2026-12-17 に削除した。型があると、どの資料も同じ表紙になるため
   const frontPart = name => () => { throw new Error(`${name} は削除した（2026-12-17）。表紙・章扉・区切りに部品は無い。const s = d.blank("${name}") で白紙のページを作り、その上に T・rect・addImage などで資料に合わせて描く`); };
   const cover = frontPart("cover"), chapter = frontPart("chapter"), divider = frontPart("divider");
@@ -4687,6 +4699,25 @@ function createDeck(pres, opts = {}) {
       deckWarn(`[deck-parts] ${slide ? `P.${slide[1]}` : n} の画像の代替テキストが、ファイルの場所になっていた（${k} 件）。空にして書き出した。build.js の addImage に、画像が何かの短い説明を altText で書く`);
     });
   };
+  // 同梱の見本（sample-*.js）の題を集める（題・表紙の題・資料名）。今動かしている build.js 自身は除く。Map（正規化した題 → 見本のファイル名）
+  const sampleTitles = () => {
+    const out = new Map(), real = f => { try { return fs.realpathSync(f); } catch (e) { return path.resolve(f); } }, self = process.argv[1] ? real(process.argv[1]) : "", seen = new Set();
+    [...assetDirs(""), ...pluginAssetDirs("")].forEach(dir => {
+      let files = [];
+      try { files = fs.readdirSync(dir).filter(f => /^sample-.*\.js$/.test(f)); } catch (e) { return; }
+      files.forEach(f => {
+        const file = path.resolve(dir, f);
+        if (real(file) === self) seen.add(f); // 見本そのものを書き出すときは、その見本（ほかの版の同じ名前のものも）を除く
+        if (seen.has(f)) return; // 同じ名前の見本は、最初に見つけた1つだけ読む（コピー先 → 作業フォルダ → プラグイン）
+        seen.add(f);
+        let text = "";
+        try { text = fs.readFileSync(file, "utf8"); } catch (e) { return; }
+        const re = /\bbase\(\s*"([^"\n]{2,30})"|\btitle:\s*"([^"\n]{2,30})"|"([^"\n]{2,40})"\s*,\s*\{[^}\n]*dk:cover:title/g;
+        for (const m of text.matchAll(re)) { const k = String(m[1] || m[2] || m[3]).normalize("NFKC").replace(/\s|\\n/g, ""); if (k && !out.has(k)) out.set(k, f); }
+      });
+    });
+    return out;
+  };
   const finalize = async outPath => {
     LATER.forEach(fn => fn());
     // 聞き手の前提：宣言していなければ知らせる（2026-11-25）
@@ -4707,15 +4738,42 @@ function createDeck(pres, opts = {}) {
     // リードなしの資料：主張を言うページに要点（point）があり、その言葉が図の中に大きく書かれているか。付録・参考・一覧と、どれも強調しないページ（focus: { none }）は、無くてもよい
     if (!LEAD_ON) LEADS.forEach(l => {
       const flat = v => String(v).normalize("NFKC").replace(/\s/g, "");
-      if (!l.point) {
-        if (l.claim && !l.given && !ACTION && !NOEMPH.has(l.page) && !APPENDIX.test(String(l.title || ""))) deckWarn(`[deck-parts] P.${l.page} 要点（base の o.point）が無い。リードなしの資料では、そのページで持ち帰る1つを短く point に書き、同じ言葉を keyPoint で図の中に大きく置く（どれも強調しない一覧なら focus: { none: "同格の一覧（理由）" }）`);
-        return;
-      }
+      // 要点は必須ではない（2026-12-20）。実物の画像・図で言えるページには、文を置かない。書いたときだけ、図の中に大きくあるかを見る
+      if (!l.point) return;
       const want = flat(l.point).replace(/。$/, "");
       if (l.pts.some(v => flat(v).includes(want))) return;
       const small = l.fig.some(v => flat(v).includes(want));
       deckWarn(`[deck-parts] P.${l.page} 要点がメインエリアに大きく書かれていない（「${l.point.replace(/\n/g, "").slice(0, 18)}${em(l.point) > 18 ? "…" : ""}」${small ? `は図の中にあるが、${POINT_PT}pt 未満` : `が、図の文字に無い`}）。point と同じ言葉を、図の空いた所か対象のすぐ隣に keyPoint で置く（${POINT_PT}pt 以上。既定 28pt）`);
     });
+    // 画面の文を減らす（2026-12-20）。画面には名前・値・短い札（全角12字まで）と、要るときだけの要点1つ。説明は base の notes（話すこと）へ
+    //   説明の文字数：12字を超える文字の箱の文字の合計（12字までの名前・値・札は数えない）。60字を超えたら知らせる（リードなしの資料）。
+    //     しきい値の根拠：0.9.0 で非対話に作らせた試しの2本は、どのページも 53 字まで。文の説明が多いと言われた資料は、85ページ中 58 ページが 60 字を超えた（中央 95 字）
+    //   「。」で終わる文：1ページに2つ以上で知らせる（リードなしの資料）。試しの2本と同梱の見本は、どのページも1つまで
+    //   名前に文を積む：作り手が描いた1つの文字の箱が3行以上で12字を超える（全部の資料）。名前と札は1〜2行に収まる。3行は文を改行で積んだ形
+    const flatT = t => String(t).normalize("NFKC").replace(/\s/g, "");
+    LEADS.forEach(l => {
+      if (!l.title || APPENDIX.test(String(l.title))) return;
+      const texts = l.texts.filter(x => flatT(x.t));
+      const stacked = texts.filter(x => !x.part && !x.kp && String(x.t).split("\n").filter(v => v.trim()).length >= 3 && flatT(x.t).length > 12);
+      if (stacked.length) deckWarn(`[deck-parts] P.${l.page} 名前や札に、文を改行で積んでいる（「${flatT(stacked[0].t).slice(0, 18)}…」ほか ${stacked.length} か所）。画面の名前・札は全角12字まで・2行までにし、説明は base の notes（発表で話すこと）へ移す`);
+      if (LEAD_ON) return;
+      const prose = texts.filter(x => flatT(x.t).length > 12).reduce((n, x) => n + flatT(x.t).length, 0);
+      const maru = texts.reduce((n, x) => n + (flatT(x.t).match(/[^。]+。/g) || []).length, 0);
+      if (prose > 60) deckWarn(`[deck-parts] P.${l.page} 画面の説明の文が多い（12字を超える文字が ${prose} 字。60字まで）。画面には名前・値・短い札と、要るときだけの要点1つを置き、説明は base の notes（発表で話すこと）へ移す。実物の画像や図で言えるなら、文を置かない`);
+      if (maru >= 2) deckWarn(`[deck-parts] P.${l.page} 「。」で終わる文が ${maru} つある（1つまで）。文の説明は base の notes へ移し、画面は名前と値で見せる`);
+    });
+    // 要点の文を、どのページにも置かない（2026-12-20）。要点の文（keyPoint）が、主張を言うページの半分を超えて置かれていたら知らせる（リードなしの資料）
+    if (!LEAD_ON) {
+      const pages = LEADS.filter(l => l.title && l.claim && !APPENDIX.test(String(l.title)));
+      const kp = pages.filter(l => l.kp);
+      if (pages.length >= 4 && kp.length * 2 > pages.length) deckWarn(`[deck-parts] 要点の文（keyPoint）が ${pages.length} ページ中 ${kp.length} ページにある。要点の文は、絵や実物だけでは持ち帰る1つが伝わらないページにだけ置く。実物の画像・動画・図・大きな値で言えるページは、文を置かず、説明は base の notes へ`);
+    }
+    // 題が、同梱の見本の題と同じ（2026-12-20）。見本の題・言い回しを写さず、そのページで見せている物の名前を、その資料の言葉で付ける
+    {
+      const known = sampleTitles();
+      const hits = [...LEADS.filter(l => l.title).map(l => ({ page: l.page, t: String(l.title) })), ...COVER_TITLES].map(x => ({ ...x, k: flatT(x.t) })).filter(x => known.has(x.k));
+      hits.forEach(x => deckWarn(`[deck-parts] P.${x.page} 題（${x.t.replace(/\n/g, "")}）が、同梱の見本（${known.get(x.k)}）の題と同じ。見本の題や言い回しの型を写さず、このページで見せている物の名前を、この資料の言葉で付ける`));
+    }
     LEADS.forEach(l => {
       if (!l.lead || !l.fig.length) return;
       const inFig = new Set(l.fig.flatMap(numsOf));
